@@ -4,7 +4,7 @@
 
 Fixes from the second acceptance test (0.4.1 was accepted, these are the items it still found).
 
-- README Crops: measured cost of reconstructing a crop on its own (BioSR, 72 acquisitions: 1.3 to 1.8 dB below cropping the full-frame reconstruction at 128 px, 0.4 dB at 256 px). The small-region advice now says to calibrate on a bright, dense sample of the same region and keep it only without a pattern-angle warning (the earlier advice, a bright acquisition of that region, failed on BioTISR crops).
+- README Crops: measured cost of reconstructing a crop on its own (BioSR, 72 acquisitions: 1.3 to 1.8 dB below cropping the full-frame reconstruction at 128 px, 0.4 dB at 256 px, PSNR after a linear intensity fit; 3.8 to 4.6 and 2.7 dB with the evaluation's plain PSNR), and how often full frames calibrate right. The small-region advice now says to calibrate on a bright, dense sample of the same region and keep it only without a pattern-angle warning (the earlier advice, a bright acquisition of that region, failed on BioTISR crops).
 - The uneven-angle warning names the remedies that work: `--reuse-calibration` in a time-lapse, the full frame for a crop.
 - `calibrate` prints the Wiener-calibration warnings of every raw stack it trains on, and warns when the folder has a single field.
 - A pixel size coarser than the optical resolution (wavelength / 2 NA) stops with one line, and a non-finite Wiener image names the optics and frame order as what to check.

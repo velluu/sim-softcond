@@ -18,7 +18,7 @@ It runs from the command line, from Python or from FIJI. It reads raw TIFF or MR
 ## Requirements
 
 - Python 3.10 or newer, PyTorch 2.4 or newer, NumPy 2. Tested on Linux with Python 3.10 (CPU) and 3.12 (CPU, RTX 4060 laptop, H100). Windows and macOS are not tested yet.
-- An NVIDIA GPU is optional. With one, a 512 x 512 acquisition takes about 35 ms on an H100 and 68 ms on a laptop RTX 4060 (0.49M network, one pass). On a laptop CPU it takes about 1.2 s (2.5 s with 8 passes).
+- An NVIDIA GPU is optional. With one, a 512 x 512 acquisition takes about 35 ms on an H100 and 68 ms on a laptop RTX 4060 (0.49M network, one pass). On a laptop CPU it takes about 1.2 to 1.4 s (2.5 to 2.9 s with 8 passes).
 - Raw data: 2D-SIM with 3 angles x 3 phases, full camera frames (see Crops below).
 
 ## Install
@@ -77,8 +77,9 @@ If a GPU run stops with a cuDNN or CUDA error, the PyTorch build does not match 
 
 The Wiener step finds the illumination pattern from the frames themselves, and it needs the full field to do so.
 
-- On BioTISR test data (CCPs, 512 x 512 px frames) it found the pattern on every full frame with enough signal, but on crops of 64 to 384 px of those same frames in only 4 of 48 tries: it locked onto the sample's own structure instead. The tool warns when this happens (pattern angles not evenly spaced). In that test it flagged all 122 wrong calibrations and none of the 8 right ones.
-- On BioSR test cells (72 acquisitions per setting), a crop reconstructed on its own scored 1.3 to 1.8 dB below the same region cut from the full-frame reconstruction at 128 px, and 0.4 dB below at 256 px. The crop was worse in 67 to 71 of the 72.
+- On BioTISR test data (CCPs Cell_006, 9 full 512 x 512 px frames at 3 signal levels) the full frame calibrated right in 3 of 3 at the highest level, 1 of 3 at the middle one and 0 of 3 at the lowest. On crops of 64 to 384 px of the 4 good frames it found the pattern in only 4 of 48 tries (all 4 at 384 px, none of 36 at 64 to 256 px): it locked onto the sample's own structure instead. The tool warns when this happens (pattern angles not evenly spaced). On these stacks plus one BioSR ER stack (130 calibrations) it flagged all 122 wrong calibrations and none of the 8 right ones.
+- BioSR's own full test frames trip the same warning at the lowest signal: 37 of 111 acquisitions at levels 1 to 3, none of 213 at the higher levels.
+- On BioSR test cells (72 acquisitions per setting), a crop reconstructed on its own scored below the same region cut from the full-frame reconstruction: 1.3 to 1.8 dB lower at 128 px and 0.4 dB lower at 256 px (PSNR after a linear fit of the intensities to the ground truth), or 3.8 to 4.6 dB and 2.7 dB with the plain PSNR of the published evaluation. The crop was worse in 67 to 71 of the 72.
 
 So reconstruct the full frame and crop the result. If your camera records only a small region, calibrate once on a bright, dense sample recorded with the same region and settings (for example a bead layer), keep that calibration only if its `_warnings.txt` has no pattern-angle warning, and reuse it with `--load-calibration` (frames of the same size). This route is not tested on a real microscope yet.
 
