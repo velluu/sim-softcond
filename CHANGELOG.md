@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.4 (2026-11-29)
+
+Fixes from the independent check of 0.4.3.
+
+- An RGB TIFF or array is refused as RGB (0.4.3 called a 9-frame RGB file 9 frames x 512 time points).
+- A damaged TIFF gives the one-line error only: tifffile's own log lines no longer come first, and its logger is left as the caller set it.
+- A folder or file name containing "requires" or "imagecodecs" no longer turns every TIFF error into "needs the imagecodecs package".
+- A weak pattern under a reused calibration is described as dim or bleached too (on a BioTISR time-lapse the lowest signal level gave 0.41 at t01, 0.26 at t10 and 0.13 at t20).
+- README and the 0.4.3 notes corrected: the departure map works at about 300 nm and coarser (6 % of a 250 nm grating, under 1 % at 188 nm, was "about 200 nm"), the 0.1 % limit is for hot pixels (0.5 % saturated pixels in bright structure still correlated 0.98 with the clean result), the measured pattern-strength ratios cover the whole time-lapse, the memory saving is for the input array.
+
 ## 0.4.3 (2026-11-29)
 
 Fixes from four independent audits (real lab files, SIM optics, code and architecture, Windows and installation).
@@ -7,7 +17,7 @@ Fixes from four independent audits (real lab files, SIM optics, code and archite
 Wrong results without a warning, fixed:
 - A reused calibration (`--reuse-calibration`, `--load-calibration`) now checks every acquisition for its own illumination pattern and warns when it is below a quarter of the calibration acquisition's (a dark, defocused or pattern-free acquisition came out as confident texture with no warning). Saved calibrations carry the reference strength, older files are named as unchecked.
 - A TIFF with several image series (positions, a preview) or several colours is refused with what it holds (an OME-TIFF with 2 colours was read as 2 time points, a second position was dropped).
-- Saturated or hot pixels above 0.01 % of a stack are warned (from about 0.1 % they take over the training normalisation and the output fails).
+- Saturated or hot pixels above 0.01 % of a stack are warned (from about 0.1 % hot pixels take over the training normalisation and the output fails).
 - `-o` a folder names the results after the input (it wrote `_sr.tif` into the folder, the next input overwrote it).
 
 Crashes and blocking, fixed:
@@ -20,11 +30,11 @@ Behaviour:
 - The pixel size stored in the input TIFF (ImageJ or OME) is used when `--pixel-size` is not given, as the FIJI macro already did, and recorded as `pixel_size_from`. An implausible stored value falls back to the weights' with a warning.
 - A CPU run no longer touches the GPU: the vendored calibration is pinned to its numpy path (it also switched on torch, pyfftw, OpenCV and CuPy when installed). Outputs are unchanged.
 - NA or wavelength more than 5 % from the training values are warned, like the pixel size. Phase steps far from 120 deg are warned (a 5-phase stack read as 3 x 3).
-- The file's own pixel type is kept until each acquisition is converted (memory about the file size, was 2.5 times). `.btf`, compressed TIFFs (new dependency imagecodecs) and `(9, 1, H, W)` arrays are read. Frames on the last axis, a 9 frames x T layout and a truncated or damaged TIFF are named as such. `name.ome.tif` gives `name_softcond_*`.
+- The file's own pixel type is kept until each acquisition is converted (the input array takes about the file size in memory, was 2.5 times). `.btf`, compressed TIFFs (new dependency imagecodecs) and `(9, 1, H, W)` arrays are read. Frames on the last axis, a 9 frames x T layout and a truncated or damaged TIFF are named as such. `name.ome.tif` gives `name_softcond_*`.
 - Python API: `calibrate_series` and `processor_from_state` take a partial optics record and check it like the command line, `reconstruct` refuses a `tta` outside 1 to 8 and always returns its input as an array, `import simsoftcond` no longer imports torch.
 - `--calibrate-on` with `--load-calibration` is refused, `_ref.TIF` in any case is found (command line and FIJI).
 - FIJI macros: a clear message when FIJI cannot find `sim-softcond` (it blamed the weights), results named after the image, the temporary copy of the raw stack deleted, no `raw.tif` of the user's overwritten.
-- README: Windows and macOS commands, the PyTorch check, input files, the departure and TTA-spread maps described by what they measure (neither marks errors better than the image's brightness, the departure map works at about 200 nm and coarser).
+- README: Windows and macOS commands, the PyTorch check, input files, the departure and TTA-spread maps described by what they measure (neither marks errors better than the image's brightness, the departure map works at about 300 nm and coarser).
 - Tests: 141 (38 new), a known-output test with a shipped network, the GPU path of a reused calibration.
 
 ## 0.4.2 (2026-11-29)

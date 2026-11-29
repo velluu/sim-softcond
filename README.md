@@ -8,7 +8,7 @@ It runs from the command line, from Python or from FIJI. It reads raw TIFF (also
 
 | item | what it is |
 |---|---|
-| `sim_softcond-0.4.3-py3-none-any.whl` | the Python package and the `sim-softcond` command |
+| `sim_softcond-0.4.4-py3-none-any.whl` | the Python package and the `sim-softcond` command |
 | `weights/` | 12 trained networks (4 structures x 3 variants) and `SHA256SUMS` |
 | `fiji/SIM_SoftCond.ijm` | FIJI macro: reconstruct the open stack or a file |
 | `fiji/SIM_SoftCond_Calibrate.ijm` | FIJI macro: adapt the weights to your microscope |
@@ -23,7 +23,7 @@ It runs from the command line, from Python or from FIJI. It reads raw TIFF (also
 
 ## Install
 
-0. Open a terminal in this folder (`cd sim-softcond-0.4.3`) and check that the download is complete:
+0. Open a terminal in this folder (`cd sim-softcond-0.4.4`) and check that the download is complete:
 
    ```bash
    sha256sum -c SHA256SUMS.release        # Linux, every line ends in OK. macOS: shasum -a 256 -c SHA256SUMS.release
@@ -39,7 +39,7 @@ It runs from the command line, from Python or from FIJI. It reads raw TIFF (also
 2. Install the package (add `[mrc]` to read `.mrc` files):
 
    ```bash
-   pip install "sim_softcond-0.4.3-py3-none-any.whl[mrc]"        # Windows: py -m pip install "..."
+   pip install "sim_softcond-0.4.4-py3-none-any.whl[mrc]"        # Windows: py -m pip install "..."
    ```
 
 3. Check the install. It simulates an acquisition, needs no data and prints `SELFTEST PASS`:
@@ -84,7 +84,7 @@ If a GPU run stops with a cuDNN or CUDA error, the PyTorch build does not match 
 ### Input files
 
 - One raw stack per file: TIFF (`.tif`, `.tiff`, `.btf`, OME-TIFF, ImageJ hyperstacks, compressed TIFF), MRC or `.npy`, any integer or float pixel type. A file that holds several image series (several positions, or a preview image) or several colours is refused with what it holds: save each position and colour as its own stack and give each colour its own `--wavelength`.
-- Saturated or hot pixels are warned when more than 0.01 % of the pixels sit at the maximum. They take over the intensity scaling the network was trained with: from about 0.1 % the reconstruction fails. Lower the exposure, or correct hot pixels first.
+- Saturated or hot pixels are warned when more than 0.01 % of the pixels sit at the maximum. They take over the intensity scaling the network was trained with: from about 0.1 % hot pixels the reconstruction fails (0.5 % saturated pixels in bright structure still gave a correlation of 0.98 with the clean result). Lower the exposure, or correct hot pixels first.
 
 ### Crops
 
@@ -119,7 +119,7 @@ Main `recon` options:
 | `--no-diagnostics` | skip the three diagnostic maps (the reconstruction, `_calibration.json` and `_warnings.txt` are still written) |
 | `--debug` | show the full Python traceback on an error |
 
-Time-lapse: with `--reuse-calibration` the calibration comes from the brightest acquisition and is applied to every acquisition. On a stable pattern this is faster and, at low signal, better than calibrating each dim acquisition on its own frames. Every acquisition is checked for its own pattern (its strength relative to the calibration acquisition's is in `_calibration.json`, `pattern_strength_ratio`), and one below a quarter of it is warned (measured on BioTISR: the lowest signal level 0.43, a dark frame 0.15, 1.5 px of defocus blur 0.09).
+Time-lapse: with `--reuse-calibration` the calibration comes from the brightest acquisition and is applied to every acquisition. On a stable pattern this is faster and, at low signal, better than calibrating each dim acquisition on its own frames. Every acquisition is checked for its own pattern (its strength relative to the calibration acquisition's is in `_calibration.json`, `pattern_strength_ratio`), and one below a quarter of it is warned (measured on one BioTISR cell calibrated at signal level 2, t01: the lowest level 1 gave 0.41 at t01, 0.26 at t10 and 0.13 at t20, so its most bleached acquisition is warned, level 2 gave 0.44 at t20, a dark frame 0.15, 1.5 px of defocus blur 0.09).
 
 ### Adapting to your microscope
 
@@ -177,7 +177,7 @@ frames = [reconstruct(a, model, meta, tta=1, device=dev, calibration=proc, diagn
 | `_sr.tif` | reconstruction, twice the raw sampling, values 0 to 1. A time-lapse is saved as T frames. Each acquisition is scaled to 0 to 1 on its own (as in training), so intensities are not comparable across a time-lapse: use the raw frames for photometry |
 | `_wiener.tif` | the Wiener SIM image the network is conditioned on |
 | `_tta_std.tif` | spread of the flip and rotation predictions. It mostly follows where the signal is: on BioTISR it marked the largest errors no better than the reconstruction's own brightness |
-| `_departure.tif` | smoothed difference between the reconstruction and the gain-matched Wiener image, at about 200 nm and coarser. It marks where to look (added or removed structure, but also removed noise), not where the output is wrong, and it cannot show detail added or removed below the diffraction limit |
+| `_departure.tif` | smoothed difference between the reconstruction and the gain-matched Wiener image, at about 300 nm and coarser (it keeps 21 % of a 333 nm grating, 6 % at 250 nm, under 1 % at the 188 nm diffraction limit). It marks where to look (added or removed structure, but also removed noise), not where the output is wrong, and it cannot show detail added or removed below the diffraction limit |
 | `_calibration.json` | per angle: direction, carrier frequency, pattern period, the phase of each of its 3 frames, modulation (for each acquisition, or once when a calibration is reused, then with each acquisition's `pattern_strength_ratio`), skipped acquisitions (numbered from 1), the pixel size and where it came from, timing and settings |
 | `_warnings.txt` | every warning of the run (calibration, weak patterns, saturated pixels, skipped acquisitions, optics that differ from the training data), empty when there are none |
 
@@ -187,7 +187,7 @@ From this folder, after the install:
 
 ```bash
 pip install pytest
-pytest tests        # 141 tests, the 8 GPU tests are skipped without CUDA
+pytest tests        # 144 tests, the 8 GPU tests are skipped without CUDA
 ```
 
 ## Licence

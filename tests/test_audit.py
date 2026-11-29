@@ -1,4 +1,4 @@
-"""0.4.3: regressions for the faults the 2026-11-29 audit round (I32) found."""
+"""0.4.3 and 0.4.4: regressions for the faults the 2026-11-29 audit round (I32) and its independent check found."""
 import json
 import os
 import subprocess
@@ -468,3 +468,42 @@ def test_a_compressed_tiff_cut_short_is_named_as_damaged(tmp_path):
     open(f, "wb").write(data[:int(len(data) * 0.6)])
     with pytest.raises(ValueError, match="truncated or damaged"):
         read_any(f)
+
+
+# 0.4.4: what the independent check of 0.4.3 found
+
+def test_rgb_files_are_named_as_rgb(tmp_path):
+    from simsoftcond.io import read_any, split_acquisitions
+    f = str(tmp_path / "rgb.tif")
+    tifffile.imwrite(f, np.zeros((9, 64, 64, 3), np.uint8), photometric="rgb")
+    with pytest.raises(ValueError, match="RGB image"):
+        read_any(f)
+    with pytest.raises(ValueError, match="RGB image"):                             # .npy and other arrays
+        split_acquisitions(np.zeros((9, 64, 64, 3), np.float32))
+
+
+def test_a_damaged_tiff_prints_no_tifffile_lines_before_the_error(tmp_path, caplog):
+    import logging
+    from simsoftcond.io import read_any
+    raw = np.asarray(simulate_sim(make_object(256, seed=1), seed=1)[0], np.uint16)
+    f = str(tmp_path / "t.tif")
+    tifffile.imwrite(f, np.concatenate([raw, raw, raw]), imagej=True)
+    data = open(f, "rb").read()
+    open(f, "wb").write(data[:len(data) // 3])
+    level = logging.getLogger("tifffile").level
+    with pytest.raises(ValueError, match="truncated or damaged"):
+        read_any(f)
+    assert not [r for r in caplog.records if r.name == "tifffile"]
+    assert logging.getLogger("tifffile").level == level                       # the caller's setting is kept
+
+
+def test_a_folder_named_requires_gives_no_codec_hint(tmp_path):
+    from simsoftcond.io import read_any
+    d = tmp_path / "requires imagecodecs"
+    d.mkdir()
+    f = str(d / "two.tif")
+    tifffile.imwrite(f, np.zeros((9, 64, 64), np.uint16))
+    tifffile.imwrite(f, np.zeros((9, 64, 64), np.uint16), append=True)       # two series
+    with pytest.raises(ValueError, match="2 image series") as e:
+        read_any(f)
+    assert "pip install imagecodecs" not in str(e.value)

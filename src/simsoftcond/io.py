@@ -1,5 +1,6 @@
 """Reading raw SIM stacks and writing calibrated TIFFs that FIJI opens with the right pixel size."""
 import os
+from contextlib import contextmanager
 
 import numpy as np
 
@@ -7,10 +8,31 @@ import numpy as np
 TIFF_EXT = (".tif", ".tiff", ".btf")
 
 
+@contextmanager
+def _quiet_tifffile():
+    """tifffile logs its own ERROR lines for a damaged file before the one-line error sim-softcond gives: silenced
+    while a file is read, and the logger's level restored for the caller."""
+    import logging
+    log = logging.getLogger("tifffile")
+    old = log.level
+    log.setLevel(logging.CRITICAL + 1)
+    try:
+        yield
+    finally:
+        log.setLevel(old)
+
+
+def _needs_codec(e, path):
+    """True when tifffile says a codec package is missing. The file's path is left out of the message first: a folder
+    named "requires" must not turn every TIFF error into an imagecodecs hint."""
+    m = str(e).replace(os.path.abspath(path), "").replace(path, "")
+    return "imagecodecs" in m or "requires" in m
+
+
 def read_any(path):
     """TIFF (.tif/.tiff/.btf), MRC (.mrc, needs mrcfile) or NumPy (.npy) -> array in the file's own number type
-    (integers or floats, float16 as float32): one acquisition at a time is converted to float32 later, so a long
-    time-lapse needs about its file size in memory, not 2.5 times it."""
+    (integers or floats, float16 as float32): one acquisition at a time is converted to float32 later, so the input
+    array of a long time-lapse takes about its file size in memory, not 2.5 times it."""
     ext = os.path.splitext(path)[1].lower()
     if os.path.isdir(path):
         raise ValueError(f"{path} is a folder: give one raw stack file (.tif, .tiff, .mrc or .npy)")
@@ -46,16 +68,17 @@ def _read_tiff(path):
     """One raw stack from a TIFF. Files that hold more than that are refused with what they hold, instead of being read
     in part or with channels taken for time points (measured on OME-TIFF and multi-series files from microscope
     software, audit 2026-11-29)."""
-    import logging
     import tifffile
-    logging.getLogger("tifffile").setLevel(logging.ERROR)     # its own messages would come before ours
     try:
-        with tifffile.TiffFile(path) as tf:
+        with _quiet_tifffile(), tifffile.TiffFile(path) as tf:
             if len(tf.series) > 1:
                 raise ValueError(f"{path} holds {len(tf.series)} image series "
                                  f"({', '.join(str(tuple(s.shape)) for s in tf.series)}): several positions, or a "
                                  "preview image. Save one raw stack per TIFF")
             s = tf.series[0]
+            if "S" in s.axes and s.shape[s.axes.index("S")] > 1:
+                raise ValueError(f"{path} is an RGB image (axes {s.axes}, shape {tuple(s.shape)}): give the camera's "
+                                 "raw frames, one grey value per pixel")
             dims = [(ax, n) for ax, n in zip(s.axes[:-2], s.shape[:-2]) if n > 1]
             # colours stored as channels next to the frames (9 "channels" are the frames themselves, kept)
             if len(dims) > 1 and any(ax == "C" and n != 9 for ax, n in dims):
@@ -67,7 +90,7 @@ def _read_tiff(path):
             try:
                 a = s.asarray()
             except (OSError, ValueError, EOFError) as e:
-                if "imagecodecs" in str(e) or "requires" in str(e):
+                if _needs_codec(e, path):
                     raise
                 raise ValueError(f"{path} cannot be read completely ({e}): truncated or damaged") from None
             n_ij = int((tf.imagej_metadata or {}).get("images", 0) or 0)
@@ -75,7 +98,7 @@ def _read_tiff(path):
             if n_ij > n_read:
                 raise ValueError(f"{path} is truncated or damaged: it lists {n_ij} images, {n_read} can be read")
     except ValueError as e:
-        if "imagecodecs" in str(e) or "requires" in str(e):
+        if _needs_codec(e, path):
             raise ValueError(f"{path} is compressed with a codec that needs the imagecodecs package "
                              "(pip install imagecodecs)") from e
         raise
@@ -96,7 +119,7 @@ def read_pixel_size(path):
     try:
         import re
         import tifffile
-        with tifffile.TiffFile(path) as t:
+        with _quiet_tifffile(), tifffile.TiffFile(path) as t:
             if t.is_ome and t.ome_metadata:
                 m = re.search(r'PhysicalSizeX="([^"]+)"', t.ome_metadata)
                 u = re.search(r'PhysicalSizeXUnit="([^"]+)"', t.ome_metadata)
@@ -121,6 +144,9 @@ def split_acquisitions(a, frames=9, order="angle-major", angles=3, phases=3):
     which is reordered to angle-major."""
     a = np.asarray(a)
     a = a.reshape([n for i, n in enumerate(a.shape) if n != 1 or i >= a.ndim - 2])   # (9, 1, H, W) -> (9, H, W)
+    if a.ndim >= 3 and a.shape[-1] in (3, 4) and min(a.shape[-3:-1]) >= 16:
+        raise ValueError(f"shape {a.shape} looks like an RGB image ({a.shape[-1]} colour values per pixel on the last "
+                         "axis): give the camera's raw frames, one grey value per pixel")
     if a.ndim == 3 and a.shape[-1] % frames == 0 and a.shape[0] % frames and a.shape[-1] < min(a.shape[:2]):
         raise ValueError(f"shape {a.shape}: the {a.shape[-1]} frames look like the last axis. Put them first "
                          "(numpy: np.moveaxis(a, -1, 0))")

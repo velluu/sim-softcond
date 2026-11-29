@@ -202,8 +202,9 @@ def calibrated_processor(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersio
 
 # A reused calibration is applied to acquisitions it was not estimated on. Each one is checked for its own pattern:
 # the modulation of every calibrated carrier in its frames (the vendored find_phase amplitude) relative to the
-# calibration acquisition's. Measured on BioTISR CCPs (calibration from level 2 at t01): level 1 0.43, level 2 1.03,
-# a dark frame 0.15, the field without a pattern 0.00, frames blurred by 1.5 px (defocus) 0.09.
+# calibration acquisition's. Measured on BioTISR CCPs Cell_006 (calibration from level 2 at t01): level 1 0.41 at t01,
+# 0.26 at t10 and 0.13 at t20 (bleached, warned), level 2 0.67 at t10 and 0.44 at t20, level 3 0.96, a dark frame 0.15,
+# the field without a pattern 0.00, frames blurred by 1.5 px (defocus) 0.09.
 WEAK_PATTERN_RATIO = 0.25
 
 
@@ -265,8 +266,8 @@ def weak_pattern_warning(p, stack):
     ratio = min(si / ri for si, ri in zip(s, ref))
     if ratio < WEAK_PATTERN_RATIO:
         return ratio, [f"illumination pattern too weak to use the reused calibration ({ratio:.2f} of the calibration "
-                       f"acquisition's, below {WEAK_PATTERN_RATIO}): a dark, defocused or pattern-free acquisition, "
-                       "the reconstruction holds little SIM information"]
+                       f"acquisition's, below {WEAK_PATTERN_RATIO}): a dim or bleached, dark, defocused or pattern-free "
+                       "acquisition, the reconstruction holds little SIM information"]
     return ratio, []
 
 

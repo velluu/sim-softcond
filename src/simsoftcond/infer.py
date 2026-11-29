@@ -51,8 +51,8 @@ def departure_map(sr, wiener, sigma=3.0):
     least-squares gain and offset, both are low-passed (Gaussian, sigma in output pixels),
     and the absolute difference is returned. A heuristic map for where to look, not an
     error map: denoising and genuine detail also depart from a noisy Wiener image. The low-pass
-    limits it to about 200 nm and coarser (measured response to a grating added to the output:
-    84 % at a 1000 nm period, 21 % at 333 nm, 0.8 % at 188 nm, 0.2 % at 167 to 100 nm), so it
+    limits it to about 300 nm and coarser (measured response to a grating added to the output:
+    84 % at a 1000 nm period, 21 % at 333 nm, 6 % at 250 nm, 0.8 % at 188 nm, 0.2 % at 167 to 100 nm), so it
     cannot show detail the network adds or removes below the diffraction limit."""
     wv, sv = wiener.astype(np.float64).ravel(), sr.astype(np.float64).ravel()
     wm, sm = wv.mean(), sv.mean()

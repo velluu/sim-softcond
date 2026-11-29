@@ -232,8 +232,8 @@ def cmd_recon(a):
             if np.isfinite(top) and n_top > SATURATED_FRACTION * st.size and top > st.min():   # not a blank stack
                 warn(f"acquisition {i + 1}: {n_top} pixels ({100 * n_top / st.size:.2f} %) sit at the maximum "
                      f"{float(top):g}: saturated or hot pixels. They take over the intensity scaling the network was "
-                     "trained with, and above about 0.1 % the reconstruction fails. Lower the exposure or correct "
-                     "hot pixels first")
+                     "trained with: from about 0.1 % hot pixels the reconstruction fails. Lower the exposure or "
+                     "correct hot pixels first")
             try:
                 r = reconstruct(st, model, meta, tta=a.tta, device=dev, physics=override, calibration=proc,
                                 gpu_wiener={"auto": "auto", "on": True, "off": False}[a.gpu_wiener],
