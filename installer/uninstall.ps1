@@ -10,7 +10,7 @@ if (-not $Yes) {
 }
 $record = Join-Path $Prefix "fiji-installed.txt"
 if (Test-Path $record) {
-  foreach ($d in Get-Content $record) {
+  foreach ($d in Get-Content -Encoding UTF8 $record) {
     if ($d -like "*\scripts\Plugins\SIM_SoftCond" -and (Test-Path $d)) { Remove-Item -Recurse -Force $d; Write-Host "removed FIJI menu entries: $d" }
   }
 }
@@ -25,5 +25,10 @@ if (($userPath -split ";") -contains "$Prefix\bin") {
 $key.Close()
 Set-Location $env:TEMP                                   # leave the folder before deleting it
 [Environment]::CurrentDirectory = $env:TEMP
-Remove-Item -Recurse -Force $Prefix
+try { Remove-Item -Recurse -Force $Prefix }
+catch {
+  Write-Host "Could not remove all of $Prefix ($($_.Exception.Message))"
+  Write-Host "Close any terminal or program that uses that folder (FIJI running sim-softcond too), then delete the folder by hand."
+  exit 1
+}
 Write-Host "sim-softcond is removed."

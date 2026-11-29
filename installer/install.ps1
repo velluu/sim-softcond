@@ -89,8 +89,9 @@ if not defined SIMSOFTCOND_WEIGHTS set "SIMSOFTCOND_WEIGHTS=%~dp0..\weights"
 Copy-Item "$Payload\fiji\*.ijm" "$Prefix\fiji\" -Force
 Copy-Item "$Here\add-to-fiji.ps1" "$Prefix\bin\sim-softcond-add-to-fiji.ps1" -Force
 Copy-Item "$Here\uninstall.ps1" "$Prefix\uninstall.ps1" -Force
-# one line: cmd leaves the folder first and never reads this file again after the folder is gone
-'@echo off & cd /d "%TEMP%" & powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0uninstall.ps1" %* & pause & exit /b' |
+# one line, read whole before it runs: cmd leaves the folder, (goto) ends the batch file so cmd never reads it again
+# (no "The batch file cannot be found" once it is deleted), the rest of the line still runs
+'@echo off & cd /d "%TEMP%" & (goto) 2>nul & powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0uninstall.ps1" %* & pause' |
   Set-Content -Encoding ASCII "$Prefix\Uninstall sim-softcond.bat"
 
 # the self-test before FIJI and PATH are touched

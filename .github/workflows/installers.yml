@@ -73,9 +73,17 @@ jobs:
         run: |
           M="$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond/Reconstruct.ijm"
           test -f "$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond/Calibrate_to_my_microscope.ijm"
-          EXE="$(grep -o 'value="[^"]*") exe' "$M" | sed 's/^value="//; s/") exe$//')"
-          W="$(grep -o 'style="file", value="[^"]*") weights' "$M" | sed 's/.*value="//; s/") weights$//')"
-          echo "program: $EXE"; echo "weights: $W"
+          # the macros hold the paths percent-encoded and pure ASCII, and decode a path that does not exist as written
+          for f in "$M" "$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond/Calibrate_to_my_microscope.ijm"; do
+            n="$(LC_ALL=C tr -d '\000-\177' < "$f" | wc -c)"; [ "$n" -eq 0 ] || { echo "$f has $n bytes outside ASCII"; exit 1; }
+          done
+          PYS="$(command -v python || command -v python3)"   # python first: on Windows python3 can be the Store stub
+          dec() { if [ -e "$1" ]; then printf '%s' "$1"; else PYTHONUTF8=1 "$PYS" -c 'import sys, urllib.parse; sys.stdout.write(urllib.parse.unquote(sys.argv[1]))' "$1"; fi; }
+          EXE_IJM="$(grep -o 'value="[^"]*", persistKey="simsoftcond.exe") exe' "$M" | sed 's/^value="//; s/", persistKey=.*//')"
+          W_IJM="$(grep -o 'style="file", value="[^"]*", persistKey="[^"]*") weights' "$M" | sed 's/.*value="//; s/", persistKey=.*//')"
+          EXE="$(dec "$EXE_IJM")"; W="$(dec "$W_IJM")"
+          echo "in the macro: $EXE_IJM"; echo "program: $EXE"; echo "weights: $W"
+          case "$P" in *ü*) [ "$EXE_IJM" != "$EXE" ] || { echo "the path with letters outside ASCII was not encoded"; exit 1; };; esac
           "$EXE" info "$W" | grep -q '"format": "sim-softcond-weights-v1"'
           PYDIR="$(dirname "$EXE")"
           if [ -x "$PYDIR/python.exe" ]; then PY="$PYDIR/python.exe"; else PY="$PYDIR/python"; fi
@@ -110,12 +118,23 @@ jobs:
           bash "$P/uninstall.sh" --yes < /dev/null
           test ! -e "$P" && test ! -e "$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond"
 
-      - name: Uninstall with the double-click file, from inside the install folder (Windows)
+      - name: Uninstall with the double-click file, run the way Explorer runs it (Windows)
         if: runner.os == 'Windows'
-        shell: cmd
+        shell: powershell
         run: |
-          cd /d "%P%"
-          echo. | "%P%\Uninstall sim-softcond.bat" -Yes
+          # Explorer starts cmd in the folder that holds the .bat; this step's own shell stays outside that folder
+          $psi = New-Object Diagnostics.ProcessStartInfo "cmd.exe"
+          $psi.Arguments = "/d /s /c `"`"$env:P\Uninstall sim-softcond.bat`" -Yes`""
+          $psi.WorkingDirectory = $env:P
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+          $proc = [Diagnostics.Process]::Start($psi)
+          $proc.StandardInput.WriteLine(""); $proc.StandardInput.Close()
+          $out = $proc.StandardOutput.ReadToEndAsync(); $err = $proc.StandardError.ReadToEndAsync()
+          $proc.WaitForExit()
+          $all = $out.Result + $err.Result
+          Write-Host $all
+          if ($all -match "cannot be found|Could not remove") { exit 1 }
 
       - name: Check the uninstall (Windows)
         if: runner.os == 'Windows'

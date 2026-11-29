@@ -83,7 +83,7 @@ Use at least 2 fields: on a second microscope (BioTISR) 2 fields gave +0.54 to +
 
 ## FIJI
 
-The installer adds Plugins > SIM SoftCond > Reconstruct and > Calibrate to my microscope to every FIJI it finds, with the program and the recommended weights filled in. For a FIJI installed later, or one in an unusual place, run `sim-softcond-add-to-fiji /path/to/Fiji.app` (Windows: `sim-softcond-add-to-fiji.ps1 -Fiji C:\path\to\Fiji.app` in the install folder's `bin`). Restart FIJI afterwards.
+The installer adds Plugins > SIM SoftCond > Reconstruct and > Calibrate to my microscope to every FIJI it finds, with the program and the recommended weights filled in. For a FIJI installed later, or one in an unusual place, run `sim-softcond-add-to-fiji /path/to/Fiji.app` (Windows: `sim-softcond-add-to-fiji.ps1 -Fiji C:\path\to\Fiji.app` in the install folder's `bin`). Restart FIJI afterwards. An install folder whose name has letters outside ASCII shows in the dialog as %XX codes (M%C3%BCller for Müller), which the menu entry reads back, so it works in any FIJI whatever text encoding its Java uses.
 
 With a pip install (below):
 

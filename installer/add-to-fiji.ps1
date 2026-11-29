@@ -26,22 +26,30 @@ if ($Fiji) {
 }
 if (-not $found) { Write-Output "FIJI: not found in the usual places"; exit 1 }
 
-# forward slashes: Java reads them on Windows, and they need no escaping in the macro's parameter lines
-$Exe = ("$Prefix\env\Scripts\sim-softcond.exe") -replace "\\", "/"
-$WRecon = ("$Prefix\weights\biosr-CCPs-unet-w2-b16-robust.pt") -replace "\\", "/"
-$WCal = ("$Prefix\weights\biosr-CCPs-unet-w2-b16.pt") -replace "\\", "/"
+# forward slashes: Java reads them on Windows, and they need no escaping in the macro's parameter lines.
+# Percent-encoded (%XX of UTF-8 for letters outside ASCII and for % + "), so FIJI reads them right whatever text
+# encoding its Java uses (an old Java 8 FIJI reads files as Windows-1252); the macros decode them.
+function Pct([string]$s) {
+  (([Text.Encoding]::UTF8.GetBytes($s)) | ForEach-Object {
+    if ($_ -ge 32 -and $_ -le 126 -and $_ -ne 37 -and $_ -ne 43 -and $_ -ne 34) { [string][char]$_ } else { '%{0:X2}' -f $_ } }) -join ''
+}
+$Exe = Pct (("$Prefix\env\Scripts\sim-softcond.exe") -replace "\\", "/")
+$WRecon = Pct (("$Prefix\weights\biosr-CCPs-unet-w2-b16-robust.pt") -replace "\\", "/")
+$WCal = Pct (("$Prefix\weights\biosr-CCPs-unet-w2-b16.pt") -replace "\\", "/")
 $record = Join-Path $Prefix "fiji-installed.txt"
 foreach ($f in $found) {
   $dest = Join-Path $f "scripts\Plugins\SIM_SoftCond"
   New-Item -ItemType Directory -Force -Path $dest | Out-Null
-  $r = (Get-Content -Raw "$Src\SIM_SoftCond.ijm").Replace('value="sim-softcond") exe', "value=`"$Exe`") exe").Replace(
-        '#@ File (label="Weights file (.pt)", style="file") weights', "#@ File (label=`"Weights file (.pt)`", style=`"file`", value=`"$WRecon`") weights")
-  $c = (Get-Content -Raw "$Src\SIM_SoftCond_Calibrate.ijm").Replace('value="sim-softcond") exe', "value=`"$Exe`") exe").Replace(
-        '#@ File (label="Base weights file (.pt)", style="file") weights', "#@ File (label=`"Base weights file (.pt)`", style=`"file`", value=`"$WCal`") weights")
-  if (-not ($r.Contains($Exe) -and $c.Contains($Exe))) { Write-Output "FIJI: could not fill in the program path"; exit 1 }
+  $r = (Get-Content -Raw "$Src\SIM_SoftCond.ijm").Replace(
+        'value="sim-softcond", persistKey="simsoftcond.exe") exe', "value=`"$Exe`", persistKey=`"simsoftcond.exe`") exe").Replace(
+        'style="file", persistKey="simsoftcond.reconstruct.weights") weights', "style=`"file`", value=`"$WRecon`", persistKey=`"simsoftcond.reconstruct.weights`") weights")
+  $c = (Get-Content -Raw "$Src\SIM_SoftCond_Calibrate.ijm").Replace(
+        'value="sim-softcond", persistKey="simsoftcond.exe") exe', "value=`"$Exe`", persistKey=`"simsoftcond.exe`") exe").Replace(
+        'style="file", persistKey="simsoftcond.calibrate.weights") weights', "style=`"file`", value=`"$WCal`", persistKey=`"simsoftcond.calibrate.weights`") weights")
+  if (-not ($r.Contains($Exe) -and $c.Contains($Exe) -and $r.Contains($WRecon) -and $c.Contains($WCal))) { Write-Output "FIJI: could not fill in the program and weights paths"; exit 1 }
   [IO.File]::WriteAllText((Join-Path $dest "Reconstruct.ijm"), $r, (New-Object Text.UTF8Encoding $false))
   [IO.File]::WriteAllText((Join-Path $dest "Calibrate_to_my_microscope.ijm"), $c, (New-Object Text.UTF8Encoding $false))
-  if (-not ((Test-Path $record) -and ((Get-Content $record) -contains $dest))) { Add-Content -Path $record -Value $dest }
+  if (-not ((Test-Path $record) -and ((Get-Content -Encoding UTF8 $record) -contains $dest))) { Add-Content -Encoding UTF8 -Path $record -Value $dest }
 }
 foreach ($f in $found) { Write-Output "FIJI: Plugins > SIM SoftCond added to $f (restart FIJI to see it)" }
 exit 0

@@ -25,21 +25,28 @@ fi
 [ ${#found[@]} -gt 0 ] || { echo "FIJI: not found in the usual places"; exit 1; }
 
 esc() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }      # for the sed replacement below
-EXE="$PREFIX/env/bin/sim-softcond"
-W_RECON="$PREFIX/weights/biosr-CCPs-unet-w2-b16-robust.pt"
-W_CAL="$PREFIX/weights/biosr-CCPs-unet-w2-b16.pt"
+# the paths go into the macros percent-encoded (%XX for bytes outside ASCII and for % + "), so FIJI reads them right
+# whatever text encoding its Java uses; the macros decode them. An ASCII path without % + " stays as it is.
+PY="$PREFIX/env/bin/python"
+[ -x "$PY" ] || { echo "FIJI: $PY is missing, install sim-softcond again"; exit 1; }
+pct() { "$PY" -c 'import os, sys, urllib.parse
+sys.stdout.write(urllib.parse.quote(os.fsencode(sys.argv[1]), safe="".join(chr(c) for c in range(32, 127) if chr(c) not in "%+\"")))' "$1"; }
+EXE="$(pct "$PREFIX/env/bin/sim-softcond")"
+W_RECON="$(pct "$PREFIX/weights/biosr-CCPs-unet-w2-b16-robust.pt")"
+W_CAL="$(pct "$PREFIX/weights/biosr-CCPs-unet-w2-b16.pt")"
 done_list=()
 for f in "${found[@]}"; do
   dest="$f/scripts/Plugins/SIM_SoftCond"
   mkdir -p "$dest"
-  sed -e "s|value=\"sim-softcond\") exe|value=\"$(esc "$EXE")\") exe|" \
-      -e "s|#@ File (label=\"Weights file (.pt)\", style=\"file\") weights|#@ File (label=\"Weights file (.pt)\", style=\"file\", value=\"$(esc "$W_RECON")\") weights|" \
+  sed -e "s|value=\"sim-softcond\", persistKey=\"simsoftcond.exe\") exe|value=\"$(esc "$EXE")\", persistKey=\"simsoftcond.exe\") exe|" \
+      -e "s|style=\"file\", persistKey=\"simsoftcond.reconstruct.weights\") weights|style=\"file\", value=\"$(esc "$W_RECON")\", persistKey=\"simsoftcond.reconstruct.weights\") weights|" \
       "$SRC/SIM_SoftCond.ijm" > "$dest/Reconstruct.ijm"
-  sed -e "s|value=\"sim-softcond\") exe|value=\"$(esc "$EXE")\") exe|" \
-      -e "s|#@ File (label=\"Base weights file (.pt)\", style=\"file\") weights|#@ File (label=\"Base weights file (.pt)\", style=\"file\", value=\"$(esc "$W_CAL")\") weights|" \
+  sed -e "s|value=\"sim-softcond\", persistKey=\"simsoftcond.exe\") exe|value=\"$(esc "$EXE")\", persistKey=\"simsoftcond.exe\") exe|" \
+      -e "s|style=\"file\", persistKey=\"simsoftcond.calibrate.weights\") weights|style=\"file\", value=\"$(esc "$W_CAL")\", persistKey=\"simsoftcond.calibrate.weights\") weights|" \
       "$SRC/SIM_SoftCond_Calibrate.ijm" > "$dest/Calibrate_to_my_microscope.ijm"
   grep -qF "$EXE" "$dest/Reconstruct.ijm" && grep -qF "$EXE" "$dest/Calibrate_to_my_microscope.ijm" \
-    || { echo "FIJI: could not fill in the program path in $dest"; exit 1; }
+    && grep -qF "$W_RECON" "$dest/Reconstruct.ijm" && grep -qF "$W_CAL" "$dest/Calibrate_to_my_microscope.ijm" \
+    || { echo "FIJI: could not fill in the program and weights paths in $dest"; exit 1; }
   grep -qxF "$dest" "$PREFIX/fiji-installed.txt" 2>/dev/null || echo "$dest" >> "$PREFIX/fiji-installed.txt"
   done_list+=("$f")
 done

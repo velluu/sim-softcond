@@ -20,18 +20,26 @@
 // Headless: ImageJ-linux64 --headless --console --run SIM_SoftCond.ijm 'exe="...",weights="...",input="...",
 //   tta=8,order="angle-major",pixel_um=0,na=0,wavelength_nm=0,calmode="every acquisition",calfile="",diag=true,outdir="..."'
 
-#@ String (label="sim-softcond executable", value="sim-softcond") exe
-#@ File (label="Weights file (.pt)", style="file") weights
-#@ File (label="Raw stack (empty = active image)", style="file", required=false) input
-#@ Integer (label="Test-time averages (1 to 8, 1 = fastest)", value=8, min=1, max=8) tta
-#@ String (label="Frame order", choices={"angle-major", "phase-major"}) order
-#@ Double (label="Raw pixel size at the sample, um (0 = from the image)", value=0) pixel_um
-#@ Double (label="Objective NA (0 = from the weights)", value=0) na
-#@ Double (label="Emission wavelength, nm (0 = from the weights)", value=0) wavelength_nm
-#@ String (label="Wiener calibration", choices={"every acquisition", "once, reuse for the time-lapse", "load file"}) calmode
-#@ File (label="Calibration file (load file only)", style="file", required=false) calfile
-#@ Boolean (label="Also open diagnostics (Wiener, TTA spread, departure)", value=true) diag
-#@ File (label="Output folder (empty = temporary folder)", style="directory", required=false) outdir
+// persistKey: FIJI remembers each field under this name; without it every FIJI script with a field called
+// "weights" or "input" would share one remembered value
+#@ String (label="sim-softcond executable", value="sim-softcond", persistKey="simsoftcond.exe") exe
+#@ File (label="Weights file (.pt)", style="file", persistKey="simsoftcond.reconstruct.weights") weights
+#@ File (label="Raw stack (empty = active image)", style="file", required=false, persistKey="simsoftcond.reconstruct.input") input
+#@ Integer (label="Test-time averages (1 to 8, 1 = fastest)", value=8, min=1, max=8, persistKey="simsoftcond.reconstruct.tta") tta
+#@ String (label="Frame order", choices={"angle-major", "phase-major"}, persistKey="simsoftcond.reconstruct.order") order
+#@ Double (label="Raw pixel size at the sample, um (0 = from the image)", value=0, persistKey="simsoftcond.reconstruct.pixel_um") pixel_um
+#@ Double (label="Objective NA (0 = from the weights)", value=0, persistKey="simsoftcond.reconstruct.na") na
+#@ Double (label="Emission wavelength, nm (0 = from the weights)", value=0, persistKey="simsoftcond.reconstruct.wavelength_nm") wavelength_nm
+#@ String (label="Wiener calibration", choices={"every acquisition", "once, reuse for the time-lapse", "load file"}, persistKey="simsoftcond.reconstruct.calmode") calmode
+#@ File (label="Calibration file (load file only)", style="file", required=false, persistKey="simsoftcond.reconstruct.calfile") calfile
+#@ Boolean (label="Also open diagnostics (Wiener, TTA spread, departure)", value=true, persistKey="simsoftcond.reconstruct.diag") diag
+#@ File (label="Output folder (empty = temporary folder)", style="directory", required=false, persistKey="simsoftcond.reconstruct.outdir") outdir
+
+// The installer writes this install's program and weights paths percent-encoded (%XX for letters outside ASCII
+// and for % + "), so FIJI reads them right under any text encoding: an old Java 8 FIJI on Windows reads this
+// file as Windows-1252. A path that does not exist as written is decoded.
+exe = installedPath(exe);
+weights = installedPath(weights);
 
 if (input != "" && File.exists(input)) open(input);
 if (nImages == 0) exit("Open the raw SIM stack first, or choose a raw stack file.");
@@ -162,4 +170,10 @@ function jsonNumber(text, key) {
     k = j + 1;
     while (k < lengthOf(text) && indexOf(",}\n", substring(text, k, k + 1)) < 0) k++;
     return parseFloat(String.trim(substring(text, j + 1, k)));
+}
+
+// a path as written if it exists or has no %XX in it, else decoded from %XX (UTF-8)
+function installedPath(p) {
+    if (File.exists(p) || !matches(p, "(?s).*%[0-9A-Fa-f]{2}.*") || matches(p, "(?s).*%(?![0-9A-Fa-f]{2}).*")) return p;
+    return call("java.net.URLDecoder.decode", p, "UTF-8");
 }

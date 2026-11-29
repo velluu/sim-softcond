@@ -15,16 +15,24 @@
 // Headless: ImageJ-linux64 --headless --console --run SIM_SoftCond_Calibrate.ijm 'exe="...",weights="...",
 //   pairs="...",output="...",steps=1000,pixel_um=0,na=0,wavelength_nm=0,build=false,field=""'
 
-#@ String (label="sim-softcond executable", value="sim-softcond") exe
-#@ File (label="Base weights file (.pt)", style="file") weights
-#@ File (label="Pairs folder (<field>_ref.tif + <field>_raw*.tif)", style="directory") pairs
-#@ File (label="New weights file to write (.pt)", style="save") output
-#@ Integer (label="Fine-tuning steps", value=1000, min=50, max=20000) steps
-#@ Double (label="Raw pixel size at the sample, um (0 = from the weights)", value=0) pixel_um
-#@ Double (label="Objective NA (0 = from the weights)", value=0) na
-#@ Double (label="Emission wavelength, nm (0 = from the weights)", value=0) wavelength_nm
-#@ Boolean (label="First add a field from open images (active image = reference)", value=false) build
-#@ String (label="Field name when adding (e.g. cell01)", value="") field
+// persistKey: FIJI remembers each field under this name; without it every FIJI script with a field called
+// "weights" or "input" would share one remembered value
+#@ String (label="sim-softcond executable", value="sim-softcond", persistKey="simsoftcond.exe") exe
+#@ File (label="Base weights file (.pt)", style="file", persistKey="simsoftcond.calibrate.weights") weights
+#@ File (label="Pairs folder (<field>_ref.tif + <field>_raw*.tif)", style="directory", persistKey="simsoftcond.calibrate.pairs") pairs
+#@ File (label="New weights file to write (.pt)", style="save", persistKey="simsoftcond.calibrate.output") output
+#@ Integer (label="Fine-tuning steps", value=1000, min=50, max=20000, persistKey="simsoftcond.calibrate.steps") steps
+#@ Double (label="Raw pixel size at the sample, um (0 = from the weights)", value=0, persistKey="simsoftcond.calibrate.pixel_um") pixel_um
+#@ Double (label="Objective NA (0 = from the weights)", value=0, persistKey="simsoftcond.calibrate.na") na
+#@ Double (label="Emission wavelength, nm (0 = from the weights)", value=0, persistKey="simsoftcond.calibrate.wavelength_nm") wavelength_nm
+#@ Boolean (label="First add a field from open images (active image = reference)", value=false, persistKey="simsoftcond.calibrate.build") build
+#@ String (label="Field name when adding (e.g. cell01)", value="", persistKey="simsoftcond.calibrate.field") field
+
+// The installer writes this install's program and weights paths percent-encoded (%XX for letters outside ASCII
+// and for % + "), so FIJI reads them right under any text encoding: an old Java 8 FIJI on Windows reads this
+// file as Windows-1252. A path that does not exist as written is decoded.
+exe = installedPath(exe);
+weights = installedPath(weights);
 
 if (build) {
     if (nImages == 0) exit("Open the reference reconstruction first (it becomes <field>_ref.tif).");
@@ -102,4 +110,10 @@ function jsonNumber(text, key) {
     k = j + 1;
     while (k < lengthOf(text) && indexOf(",}\n", substring(text, k, k + 1)) < 0) k++;
     return parseFloat(String.trim(substring(text, j + 1, k)));
+}
+
+// a path as written if it exists or has no %XX in it, else decoded from %XX (UTF-8)
+function installedPath(p) {
+    if (File.exists(p) || !matches(p, "(?s).*%[0-9A-Fa-f]{2}.*") || matches(p, "(?s).*%(?![0-9A-Fa-f]{2}).*")) return p;
+    return call("java.net.URLDecoder.decode", p, "UTF-8");
 }
