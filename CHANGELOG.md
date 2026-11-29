@@ -10,6 +10,7 @@ Installer fixes from the independent check of 0.5.0. The Python package is uncha
 - FIJI: the program and weights paths go into the menu entries percent-encoded, so an install folder with letters outside ASCII, or a quote, % or + in its name, works in any FIJI, including an older one on Java 8 that reads the macros as Windows-1252 (0.5.0 gave "FIJI cannot find the sim-softcond program" there; checked in a real FIJI with that encoding forced). Such a folder shows in the dialog as %XX codes, for example M%C3%BCller.
 - FIJI: each dialog remembers its own last values. Before, FIJI kept one remembered value per field name for all its scripts, so Calibrate could start from the weights last used in Reconstruct (or another plugin's "input" or "output" could appear in these dialogs).
 - Windows: the double-click uninstaller no longer prints "The batch file cannot be found" after deleting its folder, and if another program still holds the folder it says so and what to do. The record of FIJI folders is UTF-8, so FIJI folders with letters outside Windows-1252 are found again at uninstall.
+- README: what to do when macOS or Windows warns about the unsigned download (it was only in each download's README.txt).
 
 ## 0.5.0 (2026-11-29)
 

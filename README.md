@@ -35,6 +35,8 @@ Download the file for your computer from the [latest release](https://github.com
 | **Linux** | run `bash install.sh` in the unpacked folder |
 | **Windows** | double-click `Install sim-softcond.bat` |
 
+The downloads are not signed. If macOS says it cannot check the file, open System Settings > Privacy & Security and click **Open Anyway**. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
+
 The installer downloads Python and PyTorch (the CUDA build on a PC with an NVIDIA GPU), puts the tool and its weights in a folder of its own, adds **Plugins > SIM SoftCond** to FIJI and checks the result. It needs internet and takes a few minutes. Each download's `README.txt` says where it installs and how to remove it. To install into a Python environment of your own instead, see [Install with pip](docs/guide.md#install-with-pip-without-the-installer).
 
 ## Use it in FIJI
