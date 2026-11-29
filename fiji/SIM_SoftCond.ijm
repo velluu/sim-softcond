@@ -37,7 +37,10 @@ src = getTitle();
 if (nSlices % 9 != 0) exit("The stack has " + nSlices + " frames, not a multiple of 9.");
 
 // optics: the weights file's values, the image's pixel size, then the dialog's overrides
-info = exec(exe, "info", weights);
+// FIJI exec() returns stdout only, so every call also writes its error message to a file of its own
+infoerr = getDirectory("temp") + "simsoftcond_info_error_" + getTime() + ".txt";
+info = exec(exe, "info", weights, "--error-file", infoerr);
+if (File.exists(infoerr)) { info = info + File.openAsString(infoerr); dummy = File.delete(infoerr); }
 w_px = jsonNumber(info, "pixel_size_um");
 w_na = jsonNumber(info, "na");
 w_wl = jsonNumber(info, "wavelength_um");
@@ -66,8 +69,8 @@ close();
 
 prefix = work + "out";
 // clear what an earlier run left in this folder, so a failed run cannot open a stale result
-if (File.exists(prefix + "_error.txt")) File.delete(prefix + "_error.txt");
-if (File.exists(prefix + "_sr.tif")) File.delete(prefix + "_sr.tif");
+if (File.exists(prefix + "_error.txt")) dummy = File.delete(prefix + "_error.txt");
+if (File.exists(prefix + "_sr.tif")) dummy = File.delete(prefix + "_sr.tif");
 showStatus("sim-softcond: reconstructing " + src + " ...");
 a_px = d2s(px, 7); a_na = d2s(use_na, 4); a_wl = d2s(use_wl, 6);
 if (calmode == "load file") {
@@ -83,10 +86,11 @@ if (calmode == "load file") {
                "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl);
 }
 print(msg);
-if (!File.exists(prefix + "_sr.tif")) {
-    if (File.exists(prefix + "_error.txt")) msg = msg + File.openAsString(prefix + "_error.txt");
+// the tool writes _sr.tif only when the whole run succeeded, and _error.txt when it failed
+if (File.exists(prefix + "_error.txt"))
+    exit("sim-softcond failed. Its message:\n" + msg + File.openAsString(prefix + "_error.txt"));
+if (!File.exists(prefix + "_sr.tif"))
     exit("sim-softcond did not produce an output. Its message:\n" + msg);
-}
 
 // calibration warnings (low modulation, carrier spread across angles), one per line
 warn = "";

@@ -13,8 +13,8 @@
 - Python API: `calibrate_series` and `processor_from_state` for time-lapse calibration, `read_any`, `split_acquisitions`, `write_tiff` at the package top level.
 - Bounded GPU memory when one process sees many frame sizes.
 - The GPU normalisation computes numpy's percentiles exactly: worst difference to the published evaluation 0.00008 dB (was 0.00027).
-- Each acquisition is written to disk as soon as it is reconstructed (low memory on long time-lapses, finished frames kept if a run stops). A blank or unusable acquisition in a series is skipped with a warning and written as a zero frame.
-- The FIJI macros show the tool's error message (`--error-file`) and never open a stale result.
+- Each acquisition is written to disk as soon as it is reconstructed (low memory on long time-lapses). The results get their final names only when the run succeeds, a run that stops keeps its finished frames in `<out>_sr.partial.tif`. A blank, NaN or unusable acquisition in a series is skipped with a warning and written as a zero frame, `<out>_calibration.json` lists the skipped ones.
+- The FIJI macros show the tool's error message for every call (`--error-file`, also for usage errors), never open a stale result and report a calibration as done only when a new, verified weights file was written. `calibrate` writes the weights under their final name only after checking them.
 - `--debug` works after the subcommand, `--load-calibration` and `--save-calibration` cannot be combined, a malformed calibration file gives a plain error.
 - Research code (forward model, parity and cross-microscope scripts) moved out of the package.
 - BSD-3-Clause licence.

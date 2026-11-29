@@ -250,13 +250,14 @@ class GpuCalibrator:
         vy = [torch.exp(1j * (np.single(ph * cky[j]).item() * self.yy_f + np.single(pp[j]).item()).to(torch.float32))
               for j in range(nb)]
         vx = [torch.exp(1j * (np.single(ph * ckx[j]).item() * self.xx_f).to(torch.float32)) for j in range(nb)]
+        vy = [v.to(torch.complex128) for v in vy]
+        vx = [v.to(torch.complex128) for v in vx]
         rf = []
         for i in range(self.ns):
             acc = torch.zeros((2 * self.Ny, 2 * self.Nx), dtype=torch.float64, device=self.dev)
             for j in range(nb):
-                cyj = vy[j].to(torch.complex128) * complex(M[j + 1, i] * 4 / np.float64(ampl[j, 0]))
-                cxj = vx[j].to(torch.complex128)
-                acc += torch.outer(cyj.real, cxj.real) - torch.outer(cyj.imag, cxj.imag)
+                cyj = vy[j] * complex(M[j + 1, i] * 4 / np.float64(ampl[j, 0]))
+                acc += torch.outer(cyj.real, vx[j].real) - torch.outer(cyj.imag, vx[j].imag)
             rf.append((M[0, i].real + acc).to(torch.float32))
         rf = torch.stack(rf)
         # Wiener filter

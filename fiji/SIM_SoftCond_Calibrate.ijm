@@ -56,22 +56,30 @@ print("SIM_SoftCond_Calibrate: " + nref + " reference field(s), " + nraw + " raw
 if (nref == 0 || nraw == 0) exit("The pairs folder needs <field>_ref.tif and <field>_raw*.tif files.");
 if (nref < 2) print("SIM_SoftCond_Calibrate: WARNING one field only. On BioTISR a single field sometimes hurt, use 2 to 10.");
 
-info = exec(exe, "info", weights);
+// FIJI exec() returns stdout only, so every call also writes its error message to a file of its own
+infoerr = getDirectory("temp") + "simsoftcond_info_error_" + getTime() + ".txt";
+info = exec(exe, "info", weights, "--error-file", infoerr);
+if (File.exists(infoerr)) { info = info + File.openAsString(infoerr); dummy = File.delete(infoerr); }
 px = jsonNumber(info, "pixel_size_um"); if (pixel_um > 0) px = pixel_um;
 use_na = jsonNumber(info, "na"); if (na > 0) use_na = na;
 use_wl = jsonNumber(info, "wavelength_um"); if (wavelength_nm > 0) use_wl = wavelength_nm / 1000;
 if (isNaN(px) || isNaN(use_na) || isNaN(use_wl)) exit("Could not read the weights file's optics. sim-softcond said:\n" + info);
 print("SIM_SoftCond_Calibrate: pixel " + d2s(px, 5) + " um, NA " + use_na + ", wavelength " + d2s(1000 * use_wl, 1) + " nm, " + steps + " steps");
 showStatus("sim-softcond: calibrating on " + nref + " field(s) ...");
-errfile = getDirectory("temp") + "simsoftcond_calibrate_error.txt";
-if (File.exists(errfile)) File.delete(errfile);
+errfile = getDirectory("temp") + "simsoftcond_calibrate_error_" + getTime() + ".txt";
+before = "";
+if (File.exists(output)) before = File.dateLastModified(output);
 msg = exec(exe, "calibrate", pairs, "-w", weights, "-o", output, "--steps", "" + steps, "--error-file", errfile,
            "--pixel-size", d2s(px, 7), "--na", d2s(use_na, 4), "--wavelength", d2s(use_wl, 6));
 print(msg);
-if (!File.exists(output)) {
-    if (File.exists(errfile)) msg = msg + File.openAsString(errfile);
-    exit("sim-softcond calibrate did not write " + output + ". Its message:\n" + msg);
+// success only if no error was written and the weights file is new (the tool renames it into place after checking it)
+if (File.exists(errfile)) {
+    msg = msg + File.openAsString(errfile);
+    dummy = File.delete(errfile);
+    exit("sim-softcond calibrate failed. Its message:\n" + msg);
 }
+if (!File.exists(output) || File.dateLastModified(output) == before)
+    exit("sim-softcond calibrate did not write " + output + ". Its message:\n" + msg);
 print("SIM_SoftCond_Calibrate: done, new weights " + output + ". Use them in SIM_SoftCond (Weights file).");
 
 function jsonNumber(text, key) {

@@ -67,7 +67,7 @@ def cmd_recon(a):
     from .infer import reconstruct
     from .io import open_tiff_series, read_any, split_acquisitions
     from .model import load_weights
-    from .physics import calibrate_series, check_frame_shape, merge_physics, processor_from_state
+    from .physics import calibrate_series, check_frame_shape, first_usable, merge_physics, processor_from_state
     dev = _device(a.device)
     model, meta = load_weights(_resolve_weights(a.weights), device=dev)
     phys = meta["physics"]
@@ -86,7 +86,8 @@ def cmd_recon(a):
     if a.load_calibration:
         with open(a.load_calibration) as fh:
             state = json.load(fh)
-        proc = processor_from_state(state, acqs[0], phys)          # checks the file before anything reads it
+        # a saved calibration needs only the frame size, so build it on the first usable acquisition
+        proc = processor_from_state(state, acqs[first_usable(acqs, phys)], phys)
         for k in ("pixel_size_um", "na", "wavelength_um"):
             if abs(float(state["physics"].get(k, phys[k])) - phys[k]) > 1e-6 * max(1.0, abs(phys[k])):
                 print(f"WARNING: calibration {a.load_calibration} was made with {k} {state['physics'][k]}, "
@@ -106,11 +107,15 @@ def cmd_recon(a):
         cal_mode += ", on the GPU"
     keys = ("sr",) if a.no_diagnostics else ("sr", "wiener", "tta_std", "departure")
     n_acq, h, w = len(acqs), acqs.shape[2], acqs.shape[3]
-    # each acquisition goes to disk as soon as it is done: low memory for long time-lapses, and the finished
-    # frames are kept if a run stops. A skipped acquisition stays a zero frame so the time axis keeps its length.
-    files = {k: open_tiff_series(f"{out}_{k}.tif", n_acq, (2 * h, 2 * w), px / 2) for k in keys}
-    calibs, warns, times, skipped, first_skip = [], [], [], [], None
+    # Each acquisition goes to <out>_<k>.partial.tif as soon as it is done (low memory on long time-lapses). Only a
+    # finished run renames them to <out>_<k>.tif, so a failed run never leaves a result that looks complete. A
+    # skipped acquisition stays a zero frame so the time axis keeps its length.
+    part = {k: f"{out}_{k}.partial.tif" for k in keys}
+    files = {k: open_tiff_series(part[k], n_acq, (2 * h, 2 * w), px / 2) for k in keys}
+    calibs = [None] * n_acq if proc is None else []
+    warns, times, skipped, first_skip, done = [], [], [], None, 0
     t0 = time.time()
+    ok = False
     try:
         for i, st in enumerate(acqs):
             t1 = time.time()
@@ -118,7 +123,7 @@ def cmd_recon(a):
                 r = reconstruct(st, model, meta, tta=a.tta, device=dev, physics=override, calibration=proc,
                                 gpu_wiener={"auto": "auto", "on": True, "off": False}[a.gpu_wiener],
                                 diagnostics=not a.no_diagnostics, gpu_calibration=a.gpu_calibration)
-            except ValueError as e:                        # a blank, NaN or uncalibratable acquisition
+            except ValueError as e:                        # blank, NaN, uncalibratable or a non-finite Wiener image
                 if n_acq == 1:
                     raise UserError(str(e)) from e
                 skipped.append(i)
@@ -133,22 +138,35 @@ def cmd_recon(a):
                     files[k][:] = r[k]
                 else:
                     files[k][i] = r[k]
-            if proc is None or not calibs:
+            done += 1
+            if proc is None:
+                calibs[i] = r["calibration"]
+            elif not calibs:
                 calibs.append(r["calibration"])
+            if proc is None or len(calibs) == 1 and done == 1:
                 for wn in r["calibration"]["warnings"]:
                     msg = f"acquisition {i}: {wn}" if proc is None else f"calibration ({cal_mode}): {wn}"
                     warns.append(msg)
                     print(f"WARNING {msg}", file=sys.stderr)
+        if done == 0:
+            raise UserError(f"every acquisition was skipped, the first because: {first_skip}")
+        ok = True
     finally:
         for f in files.values():
             f.flush()
         del files
-    if len(skipped) == n_acq:
-        raise UserError(f"every acquisition was skipped, the first because: {first_skip}")
+        if ok:
+            for k in keys:
+                os.replace(part[k], f"{out}_{k}.tif")
+        elif done == 0:
+            for k in keys:
+                _remove(part[k])
+        else:
+            print(f"the {done} finished acquisition(s) are kept in {part['sr']}", file=sys.stderr)
     steady = times[1:] if len(times) > 1 else times
     with open(f"{out}_calibration.json", "w") as fh:
         json.dump(dict(weights=meta["name"], structure=meta["structure"], tta=a.tta, device=dev,
-                       calibration_mode=cal_mode, physics=phys, warnings=warns,
+                       calibration_mode=cal_mode, physics=phys, warnings=warns, skipped=skipped,
                        ms_per_acquisition=dict(first=1000 * times[0], median_after_first=1000 * float(np.median(steady))),
                        acquisitions=calibs), fh, indent=1)
     with open(f"{out}_warnings.txt", "w") as fh:
@@ -159,6 +177,13 @@ def cmd_recon(a):
     print("wrote " + ", ".join(f"{out}_{k}.tif" for k in keys) + f", {out}_calibration.json, {out}_warnings.txt")
     if warns:
         print(f"{len(warns)} warning(s), see {out}_warnings.txt")
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def cmd_calibrate(a):
@@ -203,8 +228,10 @@ def cmd_calibrate(a):
     name = a.name or f"{meta['name']}-cal-{os.path.basename(os.path.normpath(a.pairs))}"
     m2 = calibrated_meta(meta, net, name, fields, len(pairs), physics=override, steps=a.steps, lr=a.lr, seed=a.seed,
                          loss_first=hist[0][1], loss_last=hist[-1][1])
-    save_weights(a.output, net, m2)
-    load_weights(a.output)                     # verifies the saved file and its tensor hash
+    tmp = a.output + ".partial"
+    save_weights(tmp, net, m2)
+    load_weights(tmp)                          # verifies the saved file and its tensor hash
+    os.replace(tmp, a.output)                  # only a verified file gets the requested name
     print(f"loss {hist[0][1]:.5f} -> {hist[-1][1]:.5f}, {time.time() - t0:.0f} s, wrote {a.output} ({name})")
 
 
@@ -253,13 +280,32 @@ def cmd_selftest(a):
     return 0 if (ok_cal and ok_shape) else 1
 
 
+def _error_file_in(argv):
+    for i, s in enumerate(argv):
+        if s == "--error-file" and i + 1 < len(argv):
+            return argv[i + 1]
+        if s.startswith("--error-file="):
+            return s.split("=", 1)[1]
+    return None
+
+
+class _Parser(argparse.ArgumentParser):
+    """argparse that also writes its usage errors to --error-file (FIJI reads that file, not stderr)."""
+    error_file = None
+
+    def error(self, message):
+        _write_error_file(_Parser.error_file, f"sim-softcond: error: {message}")
+        super().error(message)
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="sim-softcond", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    _Parser.error_file = _error_file_in(argv)
+    ap = _Parser(prog="sim-softcond", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version=f"sim-softcond {__version__}")
     ap.add_argument("--debug", action="store_true", help="show the full Python traceback on an error")
     ap.add_argument("--error-file", help=argparse.SUPPRESS)
-    common = argparse.ArgumentParser(add_help=False)
+    common = _Parser(add_help=False)
     common.add_argument("--debug", action="store_true", default=argparse.SUPPRESS,
                         help="show the full Python traceback on an error")
     common.add_argument("--error-file", metavar="PATH", default=argparse.SUPPRESS,
@@ -322,22 +368,26 @@ def main(argv=None):
         if a.debug:
             raise
         return _fail(a, f"sim-softcond: error: {e}", 2)
-    except RuntimeError as e:
+    except Exception as e:                          # RuntimeError (GPU), MemoryError and anything unexpected
         if a.debug:
             raise
-        msg = str(e).splitlines()[0] if str(e) else type(e).__name__
+        msg = str(e).splitlines()[0] if str(e) else ""
         hint = " (the GPU ran out of memory: try --tta 1, --device cpu or a smaller crop)" if "out of memory" in msg else ""
-        return _fail(a, f"sim-softcond: error: {msg}{hint}. Run with --debug for the full traceback.", 1)
+        return _fail(a, f"sim-softcond: error: {type(e).__name__}: {msg}{hint}. Run with --debug for the full traceback.", 1)
+
+
+def _write_error_file(path, msg):
+    if path:
+        try:
+            with open(path, "w") as fh:
+                fh.write(msg + "\n")
+        except OSError:
+            pass
 
 
 def _fail(a, msg, rc):
     print(msg, file=sys.stderr)
-    if a.error_file:
-        try:
-            with open(a.error_file, "w") as fh:
-                fh.write(msg + "\n")
-        except OSError:
-            pass
+    _write_error_file(a.error_file, msg)
     return rc
 
 

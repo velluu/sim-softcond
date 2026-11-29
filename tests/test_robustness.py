@@ -182,7 +182,7 @@ def _series(tmp_path, blank=()):
     for s in range(3):
         raw, _ = simulate_sim(make_object(256, seed=30 + s), seed=30 + s)
         acqs.append(np.zeros_like(np.asarray(raw, np.float32)) if s in blank else np.asarray(raw, np.float32))
-    f = str(tmp_path / "series.tif")
+    f = str(tmp_path / f"series_blank{''.join(map(str, blank))}.tif")
     tifffile.imwrite(f, np.concatenate(acqs, 0))
     return f
 
@@ -241,3 +241,79 @@ def test_weights_path_that_is_a_folder_reports_the_access_problem(tmp_path, caps
         load_weights(str(tmp_path))
     assert cli.main(["info", str(tmp_path)]) == 2
     assert "not a sim-softcond weights file" not in capsys.readouterr().err
+
+
+# third review (2026-11-29 10:30)
+
+def test_a_failed_run_leaves_no_result_file(tmp_path):
+    import os
+    import tifffile
+    w, ef = _weights(tmp_path), str(tmp_path / "err.txt")
+    f = str(tmp_path / "blank.tif")
+    tifffile.imwrite(f, np.zeros((9, 128, 128), np.uint16))
+    o = str(tmp_path / "o")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--error-file", ef]) == 2
+    assert os.path.exists(ef) and not any(os.path.exists(o + s) for s in ("_sr.tif", "_sr.partial.tif"))
+    f2 = _series(tmp_path, blank=(0, 1, 2))
+    assert cli.main(["recon", f2, "-w", w, "-o", o, "--tta", "1", "--device", "cpu"]) == 2
+    assert not any(os.path.exists(o + s) for s in ("_sr.tif", "_sr.partial.tif"))
+
+
+def test_loaded_or_reused_calibration_skips_blank_and_nan_acquisitions(tmp_path):
+    import json
+    import tifffile
+    w, o = _weights(tmp_path), str(tmp_path / "o")
+    good = _series(tmp_path)
+    cal = str(tmp_path / "cal.json")
+    assert cli.main(["recon", good, "-w", w, "-o", o + "s", "--tta", "1", "--device", "cpu", "--save-calibration", cal]) == 0
+    f = _series(tmp_path, blank=(0,))
+    assert cli.main(["recon", f, "-w", w, "-o", o + "l", "--tta", "1", "--device", "cpu", "--load-calibration", cal]) == 0
+    a = tifffile.imread(good).astype(np.float32)
+    a[18, 5, 5] = np.nan                                              # acquisition 2 has one NaN pixel
+    fn = str(tmp_path / "nan.tif")
+    tifffile.imwrite(fn, a)
+    assert cli.main(["recon", fn, "-w", w, "-o", o + "n", "--tta", "1", "--device", "cpu", "--reuse-calibration"]) == 0
+    c = json.load(open(o + "n_calibration.json"))
+    assert c["skipped"] == [2]
+    assert "acquisition 2," not in c["calibration_mode"]                 # the NaN one is never the calibration source
+
+
+@pytest.mark.parametrize("field,value", [("physics", [1, 2]), ("shape", 256), ("report", "x"), ("kx", ["a", "b", "c"])])
+def test_a_calibration_file_with_wrong_types_is_one_line(tmp_path, capsys, field, value):
+    import json
+    w, f, cal, ef = _weights(tmp_path), _series(tmp_path), str(tmp_path / "cal.json"), str(tmp_path / "err.txt")
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "a"), "--tta", "1", "--device", "cpu",
+                     "--save-calibration", cal]) == 0
+    capsys.readouterr()
+    s = json.load(open(cal))
+    s[field] = value
+    json.dump(s, open(cal, "w"))
+    rc = cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "b"), "--device", "cpu", "--load-calibration", cal,
+                   "--error-file", ef])
+    err = capsys.readouterr().err
+    assert rc == 2 and "Traceback" not in err and len(err.strip().splitlines()) == 1 and open(ef).read().strip()
+
+
+def test_unexpected_errors_and_usage_errors_reach_the_error_file(tmp_path, monkeypatch):
+    import simsoftcond.infer
+    w, f, ef = _weights(tmp_path), _series(tmp_path), str(tmp_path / "err.txt")
+
+    def boom(*a, **k):
+        raise KeyError("something unexpected")
+    monkeypatch.setattr(simsoftcond.infer, "reconstruct", boom)
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--device", "cpu", "--error-file", ef]) == 1
+    assert "KeyError" in open(ef).read()
+    ef2 = str(tmp_path / "err2.txt")
+    with pytest.raises(SystemExit):
+        cli.main(["recon", f, "-w", w, "--no-such-option", "--error-file", ef2])
+    assert "unrecognized arguments" in open(ef2).read()
+
+
+def test_calibration_records_line_up_with_acquisitions(tmp_path):
+    import json
+    w, o = _weights(tmp_path), str(tmp_path / "o")
+    f = _series(tmp_path, blank=(1,))
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu"]) == 0
+    c = json.load(open(o + "_calibration.json"))
+    assert len(c["acquisitions"]) == 3 and c["acquisitions"][1] is None and c["skipped"] == [1]
+    assert c["acquisitions"][0]["angles"] and c["acquisitions"][2]["angles"]

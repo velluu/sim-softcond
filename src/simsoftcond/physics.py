@@ -153,7 +153,8 @@ def wiener_from_processor(p, stack):
     rec = normalize(rec).astype(np.float32)
     h, w = stack.shape[1:]
     if rec.shape != (2 * h, 2 * w) or not np.isfinite(rec).all():
-        raise RuntimeError(f"Wiener output {rec.shape} not finite or not (2H, 2W)")
+        # a property of this acquisition (for example a near-empty frame), so a ValueError: a series skips it
+        raise ValueError(f"the Wiener image of this acquisition is not finite or not {2 * h} x {2 * w}")
     return rec, used
 
 
@@ -170,10 +171,25 @@ def calibration_state(p, physics, source=""):
                                           physics["wavelength_um"]))
 
 
+def _usable(acq):
+    return bool(np.isfinite(acq).all()) and float(acq.max()) != float(acq.min())
+
+
+def first_usable(acqs, physics):
+    """Index of the first acquisition without NaN that is not blank (any one serves to rebuild a saved calibration)."""
+    for i, acq in enumerate(acqs):
+        if _usable(acq):
+            return i
+    raise ValueError("every acquisition is blank or contains NaN")
+
+
 def brightest_acquisition(acqs):
-    """Index of the acquisition with the most signal above background (mean minus the 1st percentile of its frames).
-    A calibration estimated there is the most reliable one to reuse across a time-lapse."""
-    sig = [float(np.mean(x) - np.percentile(x, 1)) for x in acqs]
+    """Index of the acquisition with the most signal above background (mean minus the 1st percentile of its frames),
+    among those without NaN that are not blank. A calibration estimated there is the most reliable one to reuse
+    across a time-lapse."""
+    sig = [float(np.mean(x) - np.percentile(x, 1)) if _usable(x) else -np.inf for x in acqs]
+    if not np.isfinite(max(sig)):
+        raise ValueError("every acquisition is blank or contains NaN")
     return int(np.argmax(sig))
 
 
@@ -211,13 +227,30 @@ def calibrate_series(acqs, physics, on="brightest", source=""):
 _STATE_KEYS = ("format", "shape", "physics", "kx", "ky", "p", "ampl", "phi", "report")
 
 
-def processor_from_state(state, acq, physics):
-    """A processor that reuses a saved calibration (calibration_state) on frames of the same size as `acq`."""
+def _check_state(state, physics):
+    """Raise a ValueError unless `state` has the structure calibration_state writes."""
     if not isinstance(state, dict) or any(k not in state for k in _STATE_KEYS):
         missing = [k for k in _STATE_KEYS if not isinstance(state, dict) or k not in state]
         raise ValueError(f"not a sim-softcond calibration file (missing {', '.join(missing)})")
     if state["format"] != CAL_FORMAT:
         raise ValueError(f"not a {CAL_FORMAT} calibration file (format {state['format']!r})")
+    nb, ns = physics["angles"], physics["angles"] * physics["phases"]
+    try:
+        ok = (isinstance(state["physics"], dict) and isinstance(state["report"], dict)
+              and isinstance(state["report"].get("warnings", []), list)
+              and np.asarray(state["shape"], dtype=np.int64).shape == (2,)
+              and all(np.asarray(state[k], dtype=np.float64).size == nb for k in ("kx", "ky", "p", "ampl"))
+              and np.asarray(state["phi"], dtype=np.float64).size in (nb * ns, nb * physics["phases"])
+              and all(np.isfinite(np.asarray(state[k], dtype=np.float64)).all() for k in ("kx", "ky", "p", "ampl", "phi")))
+    except (TypeError, ValueError):
+        ok = False
+    if not ok:
+        raise ValueError("not a valid sim-softcond calibration file (a field has the wrong type or size)")
+
+
+def processor_from_state(state, acq, physics):
+    """A processor that reuses a saved calibration (calibration_state) on frames of the same size as `acq`."""
+    _check_state(state, physics)
     acq = np.asarray(acq, dtype=np.float32)
     check_stack(acq, physics["angles"] * physics["phases"])
     shape = [int(acq.shape[-2]), int(acq.shape[-1])]

@@ -140,13 +140,13 @@ frames = [reconstruct(a, model, meta, tta=1, device="cuda", calibration=proc, di
 | `_tta_std.tif` | spread of the flip and rotation predictions. High where the network is unstable |
 | `_departure.tif` | smoothed difference between the reconstruction and the gain-matched Wiener image. It marks where to look (added or removed structure, but also removed noise), not where the output is wrong |
 | `_calibration.json` | per angle: carrier frequency, pattern period, phases, modulation, plus timing and settings |
-| `_warnings.txt` | calibration warnings, empty when there are none |
+| `_warnings.txt` | calibration warnings and skipped acquisitions, empty when there are none |
 
 ## Tests
 
 ```bash
 pip install pytest
-pytest tests        # 50 tests, the 6 GPU tests are skipped without CUDA
+pytest tests        # 58 tests, the 6 GPU tests are skipped without CUDA
 ```
 
 ## Licence

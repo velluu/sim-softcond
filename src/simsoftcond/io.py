@@ -55,12 +55,7 @@ def open_tiff_series(path, n, shape, pixel_size_um=None):
     n is 1. Frames not written read as zeros. Call .flush() when done."""
     import tifffile
     shp = tuple(shape) if n == 1 else (int(n),) + tuple(shape)
-    meta = {"axes": "YX" if n == 1 else "TYX"}
-    kw = dict(imagej=True)
-    if pixel_size_um:
-        kw["resolution"] = (1.0 / pixel_size_um, 1.0 / pixel_size_um)
-        meta["unit"] = "um"
-    return tifffile.memmap(path, shape=shp, dtype=np.float32, metadata=meta, **kw)
+    return tifffile.memmap(path, shape=shp, dtype=np.float32, **_imagej_kwargs(len(shp), pixel_size_um))
 
 
 def write_tiff(path, arr, pixel_size_um=None):
@@ -68,9 +63,14 @@ def write_tiff(path, arr, pixel_size_um=None):
     With pixel_size_um FIJI shows the image in microns."""
     import tifffile
     arr = np.asarray(arr, dtype=np.float32)
-    meta = {"axes": "TYX" if arr.ndim == 3 else "YX"}
-    kw = dict(imagej=True)
+    tifffile.imwrite(path, arr, **_imagej_kwargs(arr.ndim, pixel_size_um))
+
+
+def _imagej_kwargs(ndim, pixel_size_um):
+    """ImageJ TIFF settings: a 3D array is T frames, the pixel size in microns when given."""
+    meta = {"axes": "TYX" if ndim == 3 else "YX"}
+    kw = dict(imagej=True, metadata=meta)
     if pixel_size_um:
         kw["resolution"] = (1.0 / pixel_size_um, 1.0 / pixel_size_um)
         meta["unit"] = "um"
-    tifffile.imwrite(path, arr, metadata=meta, **kw)
+    return kw
