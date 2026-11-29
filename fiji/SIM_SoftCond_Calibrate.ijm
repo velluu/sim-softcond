@@ -1,4 +1,4 @@
-// SIM_SoftCond_Calibrate.ijm (v0.4) - adapt sim-softcond weights to your microscope from FIJI, no terminal.
+// SIM_SoftCond_Calibrate.ijm (v0.4.3) - adapt sim-softcond weights to your microscope from FIJI, no terminal.
 //
 // Install like SIM_SoftCond.ijm (Plugins > Macros > Install...).
 // What it does: fine-tunes the network on 2 to 10 fields of your own instrument for which you have a
@@ -49,8 +49,9 @@ if (build) {
 list = getFileList(pairs);
 nref = 0; nraw = 0;
 for (i = 0; i < list.length; i++) {
-    if (endsWith(list[i], "_ref.tif") || endsWith(list[i], "_ref.tiff")) nref++;
-    if (indexOf(list[i], "_raw") > 0 && (endsWith(list[i], ".tif") || endsWith(list[i], ".tiff"))) nraw++;
+    low = toLowerCase(list[i]);                    // f1_REF.TIF counts too, as in the command line tool
+    if (endsWith(low, "_ref.tif") || endsWith(low, "_ref.tiff")) nref++;
+    if (indexOf(list[i], "_raw") > 0 && (endsWith(low, ".tif") || endsWith(low, ".tiff"))) nraw++;
 }
 print("SIM_SoftCond_Calibrate: " + nref + " reference field(s), " + nraw + " raw stack(s) in " + pairs);
 if (nref == 0 || nraw == 0) exit("The pairs folder needs <field>_ref.tif and <field>_raw*.tif files.");
@@ -60,6 +61,8 @@ if (nref < 2) print("SIM_SoftCond_Calibrate: WARNING one field only. On BioTISR 
 infoerr = getDirectory("temp") + "simsoftcond_info_error_" + getTime() + ".txt";
 info = exec(exe, "info", weights, "--error-file", infoerr);
 if (File.exists(infoerr)) { info = info + File.openAsString(infoerr); dummy = File.delete(infoerr); }
+if (indexOf(info, "Cannot run program") >= 0)
+    exit("FIJI cannot find the sim-softcond program (" + exe + "). Give its full path in the first field of the dialog.\nWindows: run  where.exe sim-softcond  in the terminal where you installed it.\nmacOS and Linux: run  which sim-softcond");
 px = jsonNumber(info, "pixel_size_um"); if (pixel_um > 0) px = pixel_um;
 use_na = jsonNumber(info, "na"); if (na > 0) use_na = na;
 use_wl = jsonNumber(info, "wavelength_um"); if (wavelength_nm > 0) use_wl = wavelength_nm / 1000;

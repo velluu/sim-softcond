@@ -22,6 +22,13 @@ def _device(name):
     import torch
     if name == "auto":
         return "cuda" if torch.cuda.is_available() else "cpu"
+    if not re.fullmatch(r"cpu|mps|cuda(:\d+)?", name):
+        raise UserError(f"--device takes auto, cpu, cuda, cuda:N or mps (Apple GPUs), got {name!r}")
+    if name.startswith("cuda") and not torch.cuda.is_available():
+        raise UserError(f"--device {name}: this PyTorch sees no CUDA GPU (use --device cpu, or install the CUDA "
+                        "build pytorch.org lists for your driver)")
+    if name == "mps" and not (getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()):
+        raise UserError("--device mps: this PyTorch has no Apple GPU support here (use --device cpu)")
     return name
 
 
@@ -44,6 +51,7 @@ def _acquisition_index(s, n):
     return k - 1
 
 
+SATURATED_FRACTION = 1e-4
 SHIPPED_WEIGHTS = re.compile(r"biosr-(CCPs|Microtubules|F-actin|ER)-unet-w2(-b16)?(-robust)?\.pt")
 
 
@@ -106,7 +114,8 @@ def cmd_recon(a):
     if a.calibrate_on != "brightest" and (a.load_calibration or not (a.reuse_calibration or a.save_calibration)):
         raise UserError("--calibrate-on needs --reuse-calibration or --save-calibration and cannot go with "
                         "--load-calibration (the loaded file already says where its calibration came from)")
-    stem = os.path.splitext(os.path.basename(a.input))[0] + "_softcond"
+    stem = os.path.splitext(os.path.basename(a.input))[0]
+    stem = (stem[:-4] if stem.lower().endswith(".ome") else stem) + "_softcond"     # cell.ome.tif -> cell_softcond
     out = a.output or os.path.join(os.path.dirname(a.input), stem)
     if a.output and (a.output.endswith(("/", os.sep) + ((os.altsep,) if os.altsep else ())) or os.path.isdir(a.output)):
         out = os.path.join(a.output, stem)         # -o a folder: <folder>/<input name>_softcond_sr.tif ...
@@ -160,6 +169,11 @@ def cmd_recon(a):
     if px_in and abs(px_in - phys["pixel_size_um"]) / phys["pixel_size_um"] > 0.05:
         warn(f"pixel size {px_in:.5g} um differs from the training data ({phys['pixel_size_um']} um): the network "
              "sees a different sampling than it learned")
+    for k, label in (("na", "NA"), ("wavelength_um", "wavelength")):
+        v = override.get(k)
+        if v and abs(v - phys[k]) / phys[k] > 0.05:
+            warn(f"{label} {v:g} differs from the training data ({phys[k]:g}): the Wiener calibration uses it, read "
+                 "its warnings (on BioTISR a 7 to 10 % change of NA or wavelength turned a right calibration wrong)")
     phys = merge_physics(phys, override)
     px = phys["pixel_size_um"]
     proc, cal_mode = None, "every acquisition calibrated on its own frames"
@@ -176,7 +190,7 @@ def cmd_recon(a):
         on = a.calibrate_on if a.calibrate_on == "brightest" else _acquisition_index(a.calibrate_on, len(acqs))
         proc, state, k = calibrate_series(acqs, phys, on=on, source=os.path.basename(a.input))
         if a.save_calibration:
-            with open(a.save_calibration, "w") as fh:
+            with open(a.save_calibration, "w", encoding="utf-8") as fh:
                 json.dump(state, fh, indent=1)
             print(f"wrote calibration {a.save_calibration} (from acquisition {k + 1})")
         cal_mode = f"calibrated once on acquisition {k + 1}, reused for all {len(acqs)}"
@@ -201,11 +215,25 @@ def cmd_recon(a):
             raise UserError(f"cannot write results with the output prefix {out!r} ({e.strerror})") from e
     files = {k: open_tiff_series(part[k], n_acq, (2 * h, 2 * w), px / 2) for k in keys}
     calibs, shared, times, skipped, first_skip, done = [None] * n_acq, None, [], [], None, 0
+    strength = [None] * n_acq                      # reused calibration: each acquisition's pattern / the calibration's
+    if proc is not None and not getattr(proc, "_softcond_strength_ref", None):
+        warn(f"calibration ({cal_mode}) was saved before sim-softcond 0.4.3 and has no pattern strength: acquisitions "
+             "are not checked for a missing pattern. Save it again with this version")
     t0 = time.time()
     ok = False
     try:
         for i, st in enumerate(acqs):
             t1 = time.time()
+            # Saturated or hot pixels become the 99.9th percentile of the training normalisation and squeeze the real
+            # signal into a small part of the range (audit 2026-11-29: 250 hot pixels, 0.1 %, already change the
+            # output, 300 make it nearly black). Clean stacks have 1 or 2 pixels at their maximum (16 checked).
+            top = st.max()
+            n_top = int(np.count_nonzero(st == top))
+            if np.isfinite(top) and n_top > SATURATED_FRACTION * st.size and top > st.min():   # not a blank stack
+                warn(f"acquisition {i + 1}: {n_top} pixels ({100 * n_top / st.size:.2f} %) sit at the maximum "
+                     f"{float(top):g}: saturated or hot pixels. They take over the intensity scaling the network was "
+                     "trained with, and above about 0.1 % the reconstruction fails. Lower the exposure or correct "
+                     "hot pixels first")
             try:
                 r = reconstruct(st, model, meta, tta=a.tta, device=dev, physics=override, calibration=proc,
                                 gpu_wiener={"auto": "auto", "on": True, "off": False}[a.gpu_wiener],
@@ -226,15 +254,20 @@ def cmd_recon(a):
             done += 1
             if proc is None:
                 calibs[i] = r["calibration"]
-            elif done == 1:
-                shared = r["calibration"]
-            if proc is None or done == 1:          # a reused calibration warns once
+            else:
+                strength[i] = r["calibration"].get("pattern_strength_ratio")
+                if done == 1:
+                    shared = {k: v for k, v in r["calibration"].items()
+                              if k not in ("pattern_strength_ratio", "acquisition_warnings")}
+            if proc is None or done == 1:          # a reused calibration's own warnings are given once
                 for wn in r["calibration"]["warnings"]:
                     warn(f"acquisition {i + 1}: {wn}" if proc is None else f"calibration ({cal_mode}): {wn}")
+            for wn in r["calibration"].get("acquisition_warnings", []):   # each acquisition checked for its pattern
+                warn(f"acquisition {i + 1}: {wn}")
         if done == 0:
             raise UserError(f"every acquisition was skipped, the first because: {first_skip}")
         steady = times[1:] if len(times) > 1 else times
-        with open(part["calibration"], "w") as fh:
+        with open(part["calibration"], "w", encoding="utf-8") as fh:
             json.dump(dict(weights=meta["name"], structure=meta["structure"], tta=a.tta, device=dev,
                            calibration_mode=cal_mode, physics=phys, pixel_size_from=px_from, warnings=warns,
                            skipped=skipped,
@@ -243,8 +276,9 @@ def cmd_recon(a):
                            # one record per acquisition (null if skipped), or the one shared record when a
                            # calibration is reused (the v0.3 layout). Acquisitions are numbered from 1
                            shared_calibration=proc is not None,
+                           pattern_strength_ratio=strength if proc is not None else None,
                            acquisitions=calibs if proc is None else [shared]), fh, indent=1)
-        with open(part["warnings"], "w") as fh:
+        with open(part["warnings"], "w", encoding="utf-8") as fh:
             fh.write("\n".join(warns) + ("\n" if warns else ""))
         ok = True
     finally:
@@ -264,7 +298,8 @@ def cmd_recon(a):
     print(f"{n_acq} acquisition(s){f', {len(skipped)} skipped' if skipped else ''}, {h}x{w} -> {2 * h}x{2 * w}, "
           f"pixel {px:.5g} um ({px_from}), "
           f"model {meta['name']}, TTA {a.tta}, {dev}, {time.time() - t0:.1f} s, "
-          f"{1000 * float(np.median(steady)):.0f} ms per acquisition after the first, calibration: {cal_mode}")
+          f"{1000 * float(np.median(steady)):.0f} ms per acquisition{' after the first' if len(times) > 1 else ''}, "
+          f"calibration: {cal_mode}")
     print("wrote " + ", ".join(final.values()))
     if warns:
         print(f"{len(warns)} warning(s), see {final['warnings']}")
@@ -459,7 +494,25 @@ class _Parser(argparse.ArgumentParser):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    for s in (sys.stdout, sys.stderr):             # a path the console cannot encode (Windows cp1252) never fails a run
+        if hasattr(s, "reconfigure"):
+            try:
+                s.reconfigure(errors="backslashreplace")
+            except (ValueError, OSError):
+                pass
     _Parser.error_file = _error_file_in(argv)
+    if not _Parser.error_file:
+        return _main(argv)
+    # FIJI (--error-file) reads only stdout through exec(): its unread stderr pipe (4 KB on Windows) would fill with
+    # warnings and block this process for ever, so everything goes to stdout
+    old, sys.stderr = sys.stderr, sys.stdout
+    try:
+        return _main(argv)
+    finally:
+        sys.stderr = old
+
+
+def _main(argv):
     ap = _Parser(prog="sim-softcond", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                  allow_abbrev=False)
     ap.add_argument("--version", action="version", version=f"sim-softcond {__version__}")
@@ -544,9 +597,9 @@ def _write_error_file(path, msg):
         return
     if path:
         try:
-            with open(path, "w") as fh:
+            with open(path, "w", encoding="utf-8") as fh:
                 fh.write(msg + "\n")
-        except OSError:
+        except (OSError, ValueError):                  # also an unencodable path: the console line is still printed
             pass
 
 

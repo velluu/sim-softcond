@@ -7,7 +7,7 @@ import torch
 from scipy.ndimage import gaussian_filter
 
 from .physics import (TorchWiener, box_down, calibration_report, check_stack, merge_physics, normalize,
-                      processor_kwargs, torch_normalize, wiener_from_processor, wiener_sim)
+                      processor_kwargs, torch_normalize, weak_pattern_warning, wiener_from_processor, wiener_sim)
 
 D4 = [(k, f) for k in range(4) for f in (False, True)]     # the training evaluator's TTA order
 
@@ -50,7 +50,10 @@ def departure_map(sr, wiener, sigma=3.0):
     Wiener image resolves. The Wiener image is first matched to the output by one global
     least-squares gain and offset, both are low-passed (Gaussian, sigma in output pixels),
     and the absolute difference is returned. A heuristic map for where to look, not an
-    error map: denoising and genuine detail also depart from a noisy Wiener image."""
+    error map: denoising and genuine detail also depart from a noisy Wiener image. The low-pass
+    limits it to about 200 nm and coarser (measured response to a grating added to the output:
+    84 % at a 1000 nm period, 21 % at 333 nm, 0.8 % at 188 nm, 0.2 % at 167 to 100 nm), so it
+    cannot show detail the network adds or removes below the diffraction limit."""
     wv, sv = wiener.astype(np.float64).ravel(), sr.astype(np.float64).ravel()
     wm, sm = wv.mean(), sv.mean()
     var = float(((wv - wm) ** 2).sum())
@@ -102,7 +105,11 @@ def reconstruct(stack, model, meta, tta=8, device="cpu", channels_last=None, phy
     if gpu_cal or gpu_reuse:
         raw_t = torch_normalize(torch.as_tensor(stack, device=device))
         if gpu_cal:
-            g = _gpu_calibrator(device, stack.shape[1:], processor_kwargs(phys))(raw_t)
+            try:
+                g = _gpu_calibrator(device, stack.shape[1:], processor_kwargs(phys))(raw_t)
+            except IndexError as e:                # as calibrated_processor on the CPU path
+                raise ValueError("the Wiener calibration found no illumination pattern inside the sampled "
+                                 "frequencies (check the pixel size, NA, wavelength and frame order)") from e
             w_t = g.wiener(raw_t)
             calib = calibration_report(g.processor(), "calibrated on the GPU (gpucal), reconstruct_rfftw on the GPU",
                                        phys["pixel_size_um"], phys["na"], phys["wavelength_um"])
@@ -112,6 +119,8 @@ def reconstruct(stack, model, meta, tta=8, device="cpu", channels_last=None, phy
             w_t = calibration._softcond_torch[1](raw_t)
             calib = getattr(calibration, "_softcond_report", None) or calibration_report(
                 calibration, "reconstruct_rfftw (cached, GPU)", phys["pixel_size_um"], phys["na"], phys["wavelength_um"])
+            ratio, acq_warn = weak_pattern_warning(calibration, raw_t)
+            calib = dict(calib, pattern_strength_ratio=ratio, acquisition_warnings=acq_warn)
         if not bool(torch.isfinite(w_t).all()):            # as wiener_from_processor on the CPU path
             raise ValueError("the Wiener image of this acquisition is not finite (check the pixel size, NA, "
                              "wavelength and frame order)")
@@ -127,6 +136,9 @@ def reconstruct(stack, model, meta, tta=8, device="cpu", channels_last=None, phy
             wiener, used = wiener_from_processor(calibration, raw)
             calib = getattr(calibration, "_softcond_report", None) or calibration_report(
                 calibration, used, phys["pixel_size_um"], phys["na"], phys["wavelength_um"])
+            ratio, acq_warn = weak_pattern_warning(calibration, raw)
+            # a copy: the shared report of the reused calibration stays as it was
+            calib = dict(calib, pattern_strength_ratio=ratio, acquisition_warnings=acq_warn)
         x = build_input(raw, wiener)
         xt = torch.from_numpy(x)[None].to(device)
     if channels_last:

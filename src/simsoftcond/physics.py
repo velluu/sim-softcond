@@ -13,6 +13,7 @@ Every step here reproduces the training pipeline of the published checkpoints ex
 import contextlib
 import io
 import numbers
+import sys
 import warnings
 
 import numpy as np
@@ -35,6 +36,9 @@ MIN_FRAME_PX = 64
 # which v0.4.0 lacked (its 15 % spread and modulation checks left most crops silent).
 ANGLE_SPACING_TOL_DEG = 5.0
 CARRIER_SPREAD_TOL = 0.05
+# Phase steps of each angle: 360 / phases (120 deg) apart. Measured on the right BioTISR calibrations: at most 24.6 deg
+# off. A 3 angles x 5 phases stack read as 9-frame acquisitions gave 49 deg off and no other warning (audit A8).
+PHASE_STEP_TOL_DEG = 35.0
 # Ranges a raw SIM acquisition's optics can have. A value outside is almost always a unit slip (nm for um).
 OPTICS_RANGES = dict(pixel_size_um=(0.01, 1.0), wavelength_um=(0.3, 1.0), na=(0.2, 1.7))
 
@@ -55,11 +59,13 @@ def check_optics(physics):
                 msg += f". Did you mean {v / 1000:g}?"
             raise ValueError(msg)
     px, na, lam = (physics.get(k) for k in ("pixel_size_um", "na", "wavelength_um"))
-    if px and na and lam and px > lam / (2 * na):
-        # the pattern's carrier lies near the resolution limit: raw frames sampled coarser cannot hold it
-        raise ValueError(f"pixel size {px} um is coarser than the optical resolution (wavelength / (2 NA) = "
-                         f"{lam / (2 * na):.3f} um): raw SIM frames are sampled finer than that, check the pixel size "
-                         "(at the sample, in um), NA and wavelength")
+    if px and na and lam and px > lam / (3 * na):
+        # The vendored carrier search looks above 0.71 x 2NA/lambda, and a raw grid of pixel px holds frequencies up to
+        # 1/(2 px): above px = lambda/(2.85 NA) no pattern can be found at all (measured: the vendored refinement then
+        # steps off its frequency grid). lambda/(3 NA) keeps a margin.
+        raise ValueError(f"pixel size {px} um is too coarse for these optics: the illumination pattern cannot be "
+                         f"sampled above wavelength / (3 NA) = {lam / (3 * na):.3f} um. Check the pixel size (at the "
+                         "sample, in um), NA and wavelength")
 
 
 DEFAULT_PHYSICS = dict(pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n=TRAIN_N, wavelength_um=TRAIN_LAM_UM,
@@ -180,7 +186,11 @@ def calibrated_processor(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersio
     # (calibration_warnings, the finite Wiener check), so the console keeps one line per problem
     with contextlib.redirect_stdout(io.StringIO()), warnings.catch_warnings(), np.errstate(all="ignore"):
         warnings.simplefilter("ignore", RuntimeWarning)
-        p.calibrate(stack)
+        try:
+            p.calibrate(stack)
+        except IndexError as e:                    # the vendored refinement stepped off its frequency grid
+            raise ValueError("the Wiener calibration found no illumination pattern inside the sampled frequencies "
+                             "(check the pixel size, NA, wavelength and frame order)") from e
     if n is not None and n != {"c": nb, "r": 2 * nb, "f": nb}:
         # The saved values are handed out by call order. The vendored _calibrate (usePhases) asks for the coarse
         # carrier and the phases once per band and refines twice per band. Any other count means they went to
@@ -188,6 +198,76 @@ def calibrated_processor(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersio
         raise RuntimeError(f"calibration reuse: the vendored calibration called the estimators {n} times, expected "
                            f"{dict(c=nb, r=2 * nb, f=nb)}")
     return p
+
+
+# A reused calibration is applied to acquisitions it was not estimated on. Each one is checked for its own pattern:
+# the modulation of every calibrated carrier in its frames (the vendored find_phase amplitude) relative to the
+# calibration acquisition's. Measured on BioTISR CCPs (calibration from level 2 at t01): level 1 0.43, level 2 1.03,
+# a dark frame 0.15, the field without a pattern 0.00, frames blurred by 1.5 px (defocus) 0.09.
+WEAK_PATTERN_RATIO = 0.25
+
+
+def _strength_filters(p):
+    """find_phase's high-pass filter and the per-angle carrier shifts of a calibrated processor (cached on it)."""
+    c = getattr(p, "_softcond_strength_filters", None)
+    if c is None:
+        kr = np.asarray(p._kr, dtype=np.float64)
+        m = kr < p.eta * 2
+        otf = np.ones_like(kr)
+        otf[m] = p._tf(kr[m])
+        hpf = np.fft.fftshift(np.where(m, (kr > p.eta / 2) / otf, 0.0))
+        s = 2 * np.pi * p.NA / p.wavelength
+        xx = np.arange(-p.Nx / 2, p.Nx / 2) * p._dx
+        yy = np.arange(-p.Ny / 2, p.Ny / 2) * p._dy
+        kx, ky = np.ravel(p.kx).astype(np.float64), np.ravel(p.ky).astype(np.float64)
+        sh = np.stack([np.outer(np.exp(1j * s * ky[b] * yy), np.exp(1j * s * kx[b] * xx)) for b in range(p._nbands)])
+        c = p._softcond_strength_filters = dict(hpf=hpf, sh=sh)
+    return c
+
+
+def pattern_strength(p, stack):
+    """Modulation of each calibrated illumination pattern in this acquisition's own frames: per angle, the vendored
+    find_phase amplitude averaged over that angle's frames. `stack` is the normalised acquisition, a numpy array or a
+    torch tensor (then computed on its device). Near the calibration acquisition's values for a usable acquisition,
+    near 0 for a dark, defocused or pattern-free one."""
+    f = _strength_filters(p)
+    nb, k = p._nbands, p._nsteps // p._nbands
+    torch = sys.modules.get("torch")               # numpy 2 arrays have a .device too: test the type
+    if torch is not None and isinstance(stack, torch.Tensor):
+        dev = stack.device
+        cache = f.setdefault("torch", {})
+        if str(dev) not in cache:
+            cache[str(dev)] = (torch.as_tensor(f["hpf"], dtype=torch.float32, device=dev),
+                               torch.as_tensor(f["sh"], dtype=torch.complex64, device=dev))
+        hpf, sh = cache[str(dev)]
+        x = stack.float()
+        mean = x.mean(0)
+        p0 = torch.fft.ifft2(torch.fft.fft2(mean) * hpf)
+        pk = torch.fft.ifft2(torch.fft.fft2(x - mean) * hpf)
+        scale = 1.0 / (p0.abs() ** 2).sum()
+        return [float((2 * ((pk[b * k:(b + 1) * k] * (p0 * sh[b])).sum((1, 2)) * scale).abs()).mean()) for b in range(nb)]
+    x = np.asarray(stack, dtype=np.float64)
+    mean = x.mean(0)
+    p0 = np.fft.ifft2(np.fft.fft2(mean) * f["hpf"])
+    pk = np.fft.ifft2(np.fft.fft2(x - mean) * f["hpf"])
+    scale = 1.0 / float((np.abs(p0) ** 2).sum())
+    return [float(np.mean(2 * np.abs((pk[b * k:(b + 1) * k] * (p0 * f["sh"][b])).sum((1, 2)) * scale))) for b in range(nb)]
+
+
+def weak_pattern_warning(p, stack):
+    """(ratio, [warning]) for an acquisition reconstructed with the reused calibration p: the smallest per-angle
+    pattern strength relative to the calibration acquisition's, and a warning below WEAK_PATTERN_RATIO. (None, [])
+    when p carries no reference (a calibration file saved before 0.4.3)."""
+    ref = getattr(p, "_softcond_strength_ref", None)
+    if not ref:
+        return None, []
+    s = pattern_strength(p, stack)
+    ratio = min(si / ri for si, ri in zip(s, ref))
+    if ratio < WEAK_PATTERN_RATIO:
+        return ratio, [f"illumination pattern too weak to use the reused calibration ({ratio:.2f} of the calibration "
+                       f"acquisition's, below {WEAK_PATTERN_RATIO}): a dark, defocused or pattern-free acquisition, "
+                       "the reconstruction holds little SIM information"]
+    return ratio, []
 
 
 def wiener_from_processor(p, stack):
@@ -278,8 +358,10 @@ def calibrate_series(acqs, physics, on="brightest", source=""):
             raise ValueError(f"calibration acquisition index {k} does not exist (the series has {len(acqs)}, "
                              f"indices 0 to {len(acqs) - 1})")
     check_stack(acqs[k], physics["angles"] * physics["phases"])
-    p = calibrated_processor(normalize(acqs[k]).astype(np.float32), **processor_kwargs(physics))
+    ref_stack = normalize(acqs[k]).astype(np.float32)
+    p = calibrated_processor(ref_stack, **processor_kwargs(physics))
     state = calibration_state(p, physics, source=f"{source} acquisition {k + 1} of {len(acqs)}".strip())
+    state["pattern_strength"] = p._softcond_strength_ref = pattern_strength(p, ref_stack)
     p._softcond_report = state["report"]
     return p, state, k
 
@@ -305,7 +387,10 @@ def _check_state(state, physics):
               and np.asarray(state["shape"], dtype=np.int64).shape == (2,)
               and all(np.asarray(state[k], dtype=np.float64).size == nb for k in ("kx", "ky", "p", "ampl"))
               and np.asarray(state["phi"], dtype=np.float64).size in (nb * ns, nb * physics["phases"])
-              and all(np.isfinite(np.asarray(state[k], dtype=np.float64)).all() for k in ("kx", "ky", "p", "ampl", "phi")))
+              and all(np.isfinite(np.asarray(state[k], dtype=np.float64)).all() for k in ("kx", "ky", "p", "ampl", "phi"))
+              and ("pattern_strength" not in state
+                   or (np.asarray(state["pattern_strength"], dtype=np.float64).shape == (nb,)
+                       and bool(np.all(np.asarray(state["pattern_strength"], dtype=np.float64) > 0)))))
     except (TypeError, ValueError):
         ok = False
     if not ok:
@@ -330,6 +415,7 @@ def processor_from_state(state, acqs, physics):
     if list(state["shape"]) != shape:
         raise ValueError(f"the calibration is for frames {state['shape']}, these are {shape[0]} x {shape[1]}")
     p = calibrated_processor(normalize(acq).astype(np.float32), state=state, **processor_kwargs(physics))
+    p._softcond_strength_ref = state.get("pattern_strength")      # None in files saved before 0.4.3
     # the warnings are judged again with this version's checks (a file saved by an earlier version lacks some)
     try:
         warns = calibration_warnings(state["report"])
@@ -465,6 +551,15 @@ def calibration_warnings(rep):
                  "image is wrong. Use a calibration from a field where the pattern is found: in a time-lapse "
                  "--reuse-calibration (the brightest acquisition), for a crop reconstruct the full frame and crop "
                  "the result. Ignore this if your pattern angles are not evenly spaced")
+    steps = []
+    for row in rep["angles"]:
+        ph = row.get("phases_deg") or []
+        if len(ph) > 1:
+            want = 360.0 / len(ph)
+            steps += [abs(abs((b - a + 180.0) % 360.0 - 180.0) - want) for a, b in zip(ph[:-1], ph[1:])]
+    if steps and max(steps) > PHASE_STEP_TOL_DEG:
+        w.append(f"phase steps up to {max(steps):.0f} deg off the expected {360.0 / len(rep['angles'][0]['phases_deg']):.0f} "
+                 "deg: check the frame order (--order), and that the stack has 3 angles x 3 phases per acquisition")
     fs = [a["carrier_cyc_per_um"] for a in rep["angles"]]
     if max(fs) > 0 and (max(fs) - min(fs)) / max(fs) > CARRIER_SPREAD_TOL:
         w.append(f"carrier magnitudes differ by more than {100 * CARRIER_SPREAD_TOL:.0f} % across angles "

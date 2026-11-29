@@ -257,7 +257,7 @@ def test_a_pixel_coarser_than_the_resolution_is_one_line(tmp_path, capsys):
     w, f = _weights(tmp_path), _raw(tmp_path, n=1, size=128)
     assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--device", "cpu", "--pixel-size", "0.65"]) == 2
     err = capsys.readouterr().err
-    assert _one_line(err) and "coarser than the optical resolution" in err
+    assert _one_line(err) and "too coarse for these optics" in err          # bound lambda/(3 NA) since 0.4.3
 
 
 def test_calibrate_on_without_reuse_is_refused(tmp_path, capsys):

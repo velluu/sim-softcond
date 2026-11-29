@@ -225,3 +225,227 @@ def test_a_reused_calibration_on_the_gpu_matches_the_cpu():
     assert np.abs(cpu["wiener"] - gpu["wiener"]).max() < 1e-4
     assert np.abs(cpu["input"] - gpu["input"]).max() < 1e-4
     assert gpu["calibration"]["warnings"] == cpu["calibration"]["warnings"]
+
+
+# B1: a reused calibration checks every acquisition for its own pattern
+
+def _timelapse_with_dark_and_flat(tmp_path):
+    good = np.asarray(simulate_sim(make_object(256, seed=7), seed=7)[0], np.float32)
+    rng = np.random.default_rng(0)
+    dark = (100 + rng.normal(0, 2, good.shape)).astype(np.float32)          # camera offset and read noise only
+    flat = np.repeat(good.mean(0, keepdims=True), 9, 0)                      # the field without a pattern
+    f = str(tmp_path / "tl.tif")
+    tifffile.imwrite(f, np.concatenate([good, dark, flat], 0))
+    return f
+
+
+def test_a_reused_calibration_flags_dark_and_patternless_acquisitions(tmp_path):
+    w, f, o = _weights(tmp_path), _timelapse_with_dark_and_flat(tmp_path), str(tmp_path / "o")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration",
+                     "--calibrate-on", "1", "--no-diagnostics"]) == 0
+    text = open(o + "_warnings.txt").read()
+    assert "acquisition 2: illumination pattern too weak" in text and "acquisition 3: illumination pattern too weak" in text
+    assert "acquisition 1: illumination pattern" not in text
+    r = json.load(open(o + "_calibration.json"))["pattern_strength_ratio"]
+    assert r[0] == pytest.approx(1.0, abs=1e-6) and r[1] < P.WEAK_PATTERN_RATIO and r[2] < 0.05
+
+
+def test_a_saved_calibration_carries_its_pattern_strength_and_old_files_are_named(tmp_path):
+    w, f, cal = _weights(tmp_path), _timelapse_with_dark_and_flat(tmp_path), str(tmp_path / "cal.json")
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "a"), "--tta", "1", "--device", "cpu",
+                     "--calibrate-on", "1", "--save-calibration", cal, "--no-diagnostics"]) == 0
+    s = json.load(open(cal))
+    assert len(s["pattern_strength"]) == 3 and min(s["pattern_strength"]) > 0
+    o = str(tmp_path / "b")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--load-calibration", cal,
+                     "--no-diagnostics"]) == 0
+    assert "acquisition 2: illumination pattern too weak" in open(o + "_warnings.txt").read()
+    del s["pattern_strength"]                      # as a file saved by 0.4.2
+    json.dump(s, open(cal, "w"))
+    o = str(tmp_path / "c")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--load-calibration", cal,
+                     "--no-diagnostics"]) == 0
+    assert "saved before sim-softcond 0.4.3" in open(o + "_warnings.txt").read()
+
+
+def test_pattern_strength_equals_the_vendored_find_phase_amplitude():
+    acq = P.normalize(np.asarray(simulate_sim(make_object(256, seed=3), seed=3)[0], np.float32)).astype(np.float32)
+    p = P.calibrated_processor(acq)
+    mine = P.pattern_strength(p, acq)
+    k = p._nsteps // p._nbands
+    vendored = [float(np.mean(p.find_phase(p.kx[b], p.ky[b], acq)[1][b * k:(b + 1) * k])) for b in range(p._nbands)]
+    assert mine == pytest.approx(vendored, rel=1e-4)
+    assert P.pattern_strength(p, torch.from_numpy(acq)) == pytest.approx(mine, rel=1e-3)     # the torch path
+
+
+# B2: a pixel size the calibration cannot handle stops cleanly
+
+def test_a_pixel_size_too_coarse_for_any_pattern_is_refused(tmp_path, capsys):
+    with pytest.raises(ValueError, match="too coarse for these optics"):
+        P.check_optics(dict(pixel_size_um=0.13, na=1.4, wavelength_um=0.525))
+    P.check_optics(dict(pixel_size_um=0.12, na=1.4, wavelength_um=0.525))
+
+
+def test_an_index_error_inside_the_vendored_calibration_is_a_plain_error(monkeypatch):
+    cls = P._processor_class()
+    monkeypatch.setattr(cls, "calibrate", lambda self, img: (_ for _ in ()).throw(IndexError("index 514 is out of bounds")))
+    acq = np.asarray(simulate_sim(make_object(256, seed=1), seed=1)[0], np.float32)
+    with pytest.raises(ValueError, match="no illumination pattern inside the sampled frequencies"):
+        P.calibrated_processor(P.normalize(acq).astype(np.float32))
+
+
+# B5: NA and wavelength away from the training values are warned like the pixel size
+
+def test_na_and_wavelength_away_from_training_are_warned(tmp_path):
+    w, f, o = _weights(tmp_path), _raw(tmp_path), str(tmp_path / "o")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--na", "1.3",
+                     "--wavelength", "0.58", "--no-diagnostics"]) == 0
+    text = open(o + "_warnings.txt").read()
+    assert "NA 1.3 differs from the training data" in text and "wavelength 0.58 differs" in text
+
+
+# D1: with --error-file (FIJI) nothing goes to stderr, so an unread stderr pipe can never block the tool
+
+def test_fiji_mode_writes_nothing_to_stderr(tmp_path):
+    w = _weights(tmp_path)
+    rng = np.random.default_rng(0)
+    f = str(tmp_path / "dim.tif")
+    tifffile.imwrite(f, rng.poisson(2.0, size=(12 * 9, 64, 64)).astype(np.float32))   # 12 dim acquisitions, warnings
+    r = subprocess.run([sys.executable, "-m", "simsoftcond.cli", "recon", f, "-w", w, "-o", str(tmp_path / "o"),
+                        "--tta", "1", "--device", "cpu", "--no-diagnostics", "--error-file", str(tmp_path / "e.txt")],
+                       capture_output=True, text=True, timeout=600,
+                       env=dict(os.environ, PYTHONPATH=SRC + os.pathsep + os.environ.get("PYTHONPATH", "")))
+    assert r.returncode == 0 and r.stderr == "" and r.stdout.count("WARNING acquisition") >= 12
+
+
+# D2: a path the console cannot encode (Windows cp1252) never turns a finished run into a failure
+
+def test_a_path_outside_the_console_encoding_still_succeeds(tmp_path):
+    w, f = _weights(tmp_path), _raw(tmp_path)
+    d = tmp_path / "Łódź μm 显微镜"
+    d.mkdir()
+    r = subprocess.run([sys.executable, "-m", "simsoftcond.cli", "recon", f, "-w", w, "-o", str(d / "cell"),
+                        "--tta", "1", "--device", "cpu", "--no-diagnostics", "--pixel-size", "0.08"],
+                       capture_output=True, timeout=600,
+                       env=dict(os.environ, PYTHONIOENCODING="cp1252",
+                                PYTHONPATH=SRC + os.pathsep + os.environ.get("PYTHONPATH", "")))
+    assert r.returncode == 0, r.stderr.decode("cp1252", "replace")
+    assert os.path.exists(d / "cell_sr.tif") and "differs from the training" in open(d / "cell_warnings.txt", encoding="utf-8").read()
+
+
+# D8: --device is checked
+
+@pytest.mark.parametrize("dev", ["gpu", "cuda0", "mps"])
+def test_an_unusable_device_is_one_line(tmp_path, capsys, dev):
+    if dev == "mps" and getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+        pytest.skip("this machine has an Apple GPU")
+    w, f = _weights(tmp_path), _raw(tmp_path)
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--device", dev]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "--device" in err
+
+
+# A: files from microscope software
+
+def test_an_ome_tiff_with_two_colours_is_refused_not_read_as_time(tmp_path, capsys):
+    w = _weights(tmp_path)
+    a = np.stack([np.asarray(simulate_sim(make_object(256, seed=s), seed=s)[0], np.float32) for s in (1, 2)])
+    f = str(tmp_path / "two.ome.tif")
+    tifffile.imwrite(f, a, ome=True, metadata=dict(axes="CZYX"))                # 2 channels x 9 frames
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--device", "cpu"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "2 channels" in err
+
+
+def test_a_tiff_with_several_series_is_refused(tmp_path, capsys):
+    w = _weights(tmp_path)
+    raw = np.asarray(simulate_sim(make_object(256, seed=1), seed=1)[0], np.float32)
+    f = str(tmp_path / "multi.tif")
+    with tifffile.TiffWriter(f) as tw:
+        tw.write(raw)
+        tw.write(raw)
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--device", "cpu"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "2 image series" in err
+
+
+def test_nine_frames_stored_as_channels_with_time_are_read(tmp_path):
+    from simsoftcond.io import read_any
+    a = np.stack([np.asarray(simulate_sim(make_object(128, seed=s), seed=s)[0], np.uint16) for s in (1, 2)])
+    f = str(tmp_path / "tc.ome.tif")
+    tifffile.imwrite(f, a, ome=True, metadata=dict(axes="TCYX"))                # T=2, C=9: the frames as channels
+    assert read_any(f).shape == (2, 9, 64, 64)
+
+
+def test_a_truncated_imagej_tiff_is_named_as_damaged(tmp_path):
+    from simsoftcond.io import read_any
+    raw = np.asarray(simulate_sim(make_object(256, seed=1), seed=1)[0], np.uint16)
+    f = str(tmp_path / "t.tif")
+    tifffile.imwrite(f, np.concatenate([raw, raw, raw]), imagej=True)
+    data = open(f, "rb").read()
+    open(f, "wb").write(data[:len(data) // 3])
+    with pytest.raises(ValueError, match="truncated or damaged|cannot read|not a multiple"):
+        read_any(f)
+
+
+def test_read_any_keeps_the_file_number_type():
+    from simsoftcond.io import read_any
+    import tempfile
+    d = tempfile.mkdtemp()
+    for dt in (np.uint16, np.int16, np.float32):
+        f = os.path.join(d, f"x_{np.dtype(dt).name}.tif")
+        tifffile.imwrite(f, np.ones((9, 64, 64), dt))
+        assert read_any(f).dtype == dt                                        # converted one acquisition at a time
+    np.save(os.path.join(d, "h.npy"), np.ones((9, 64, 64), np.float16))
+    assert read_any(os.path.join(d, "h.npy")).dtype == np.float32
+    np.save(os.path.join(d, "c.npy"), np.ones((9, 64, 64), np.complex64))
+    with pytest.raises(ValueError, match="not a number type"):
+        read_any(os.path.join(d, "c.npy"))
+
+
+def test_singleton_axes_are_dropped_and_frames_last_is_named():
+    from simsoftcond.io import split_acquisitions
+    raw = np.asarray(simulate_sim(make_object(128, seed=1), seed=1)[0], np.float32)
+    assert split_acquisitions(raw[:, None]).shape == (1, 9, 64, 64)
+    with pytest.raises(ValueError, match="last axis"):
+        split_acquisitions(np.moveaxis(raw, 0, -1))
+
+
+def test_compressed_tiffs_are_read(tmp_path):
+    pytest.importorskip("imagecodecs")
+    from simsoftcond.io import read_any
+    raw = np.asarray(simulate_sim(make_object(128, seed=1), seed=1)[0], np.uint16)
+    for comp in ("lzw", "zlib"):
+        f = str(tmp_path / f"{comp}.tif")
+        tifffile.imwrite(f, raw, compression=comp)
+        assert np.array_equal(read_any(f), raw)
+
+
+def test_saturated_pixels_are_warned(tmp_path):
+    w = _weights(tmp_path)
+    raw = (np.asarray(simulate_sim(make_object(256, seed=1), seed=1)[0], np.float32) * 1000).astype(np.uint16)
+    rng = np.random.default_rng(0)
+    flat = raw.reshape(-1)
+    flat[rng.choice(flat.size, int(0.002 * flat.size), replace=False)] = 65535    # 0.2 % hot pixels
+    f = str(tmp_path / "hot.tif")
+    tifffile.imwrite(f, raw)
+    o = str(tmp_path / "o")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--no-diagnostics"]) in (0, 2)
+    assert "saturated or hot pixels" in open(o + "_warnings.txt").read()
+
+
+def test_phase_steps_far_from_120_degrees_are_warned():
+    def rep(ph):
+        return dict(angles=[dict(angle_deg=a, carrier_cyc_per_um=5.0, modulation=0.3, phases_deg=ph)
+                            for a in (0, 60, 120)])
+    assert any("phase steps" in w for w in P.calibration_warnings(rep([0.0, 75.0, 150.0])))     # a 5-phase stack
+    assert not any("phase steps" in w for w in P.calibration_warnings(rep([2.0, 137.0, -128.0])))  # real, 25 off
+
+
+def test_btf_and_ome_names(tmp_path):
+    w = _weights(tmp_path)
+    raw = np.asarray(simulate_sim(make_object(256, seed=1), seed=1)[0], np.float32)
+    for name in ("cell.btf", "cell2.ome.tif"):
+        tifffile.imwrite(str(tmp_path / name), raw, bigtiff=name.endswith(".btf"))
+        assert cli.main(["recon", str(tmp_path / name), "-w", w, "--tta", "1", "--device", "cpu", "--no-diagnostics"]) == 0
+    assert os.path.exists(tmp_path / "cell_softcond_sr.tif") and os.path.exists(tmp_path / "cell2_softcond_sr.tif")

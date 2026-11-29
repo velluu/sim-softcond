@@ -1,4 +1,4 @@
-// SIM_SoftCond.ijm (v0.4) - run sim-softcond on a raw SIM stack from FIJI / ImageJ.
+// SIM_SoftCond.ijm (v0.4.3) - run sim-softcond on a raw SIM stack from FIJI / ImageJ.
 //
 // Install: Plugins > Macros > Install... and pick this file (or copy it into
 // Fiji.app/plugins/Macros/ and restart). It then appears under Plugins > Macros.
@@ -15,6 +15,8 @@
 // (the published evaluation). "once, reuse" calibrates on the brightest acquisition and reuses it for
 // the whole time-lapse (fast, saved to the output folder as calibration_saved.json). "load file"
 // reuses a calibration saved earlier.
+// Output: <image name>_softcond_sr.tif and the other results in the output folder (empty = FIJI's temporary
+// folder, where the results stay). The copy of the raw stack handed to the tool is deleted after the run.
 // Headless: ImageJ-linux64 --headless --console --run SIM_SoftCond.ijm 'exe="...",weights="...",input="...",
 //   tta=8,order="angle-major",pixel_um=0,na=0,wavelength_nm=0,calmode="every acquisition",calfile="",diag=true,outdir="..."'
 
@@ -41,6 +43,8 @@ if (nSlices % 9 != 0) exit("The stack has " + nSlices + " frames, not a multiple
 infoerr = getDirectory("temp") + "simsoftcond_info_error_" + getTime() + ".txt";
 info = exec(exe, "info", weights, "--error-file", infoerr);
 if (File.exists(infoerr)) { info = info + File.openAsString(infoerr); dummy = File.delete(infoerr); }
+if (indexOf(info, "Cannot run program") >= 0)
+    exit("FIJI cannot find the sim-softcond program (" + exe + "). Give its full path in the first field of the dialog.\nWindows: run  where.exe sim-softcond  in the terminal where you installed it.\nmacOS and Linux: run  which sim-softcond");
 w_px = jsonNumber(info, "pixel_size_um");
 w_na = jsonNumber(info, "na");
 w_wl = jsonNumber(info, "wavelength_um");
@@ -62,12 +66,17 @@ if (outdir == "" || !File.isDirectory(outdir)) {
 } else {
     work = outdir + File.separator;
 }
-rawfile = work + "raw.tif";
+// a name of its own, so a raw.tif of the user's in the output folder is never overwritten
+rawfile = work + "simsoftcond_input_" + getTime() + ".tif";
 run("Duplicate...", "title=simsoftcond_raw duplicate");
 saveAs("Tiff", rawfile);
 close();
 
-prefix = work + "out";
+// results named after the image, so several cells can share one output folder
+stem = src;
+if (endsWith(toLowerCase(stem), ".tiff")) stem = substring(stem, 0, lengthOf(stem) - 5);
+else if (endsWith(toLowerCase(stem), ".tif")) stem = substring(stem, 0, lengthOf(stem) - 4);
+prefix = work + stem + "_softcond";
 // clear what an earlier run left in this folder, so a failed run cannot open a stale result
 if (File.exists(prefix + "_error.txt")) dummy = File.delete(prefix + "_error.txt");
 if (File.exists(prefix + "_sr.tif")) dummy = File.delete(prefix + "_sr.tif");
@@ -86,6 +95,7 @@ if (calmode == "load file") {
                "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl);
 }
 print(msg);
+dummy = File.delete(rawfile);                      // the temporary copy of the raw stack
 // the tool writes _sr.tif only when the whole run succeeded, and _error.txt when it failed
 if (File.exists(prefix + "_error.txt"))
     exit("sim-softcond failed. Its message:\n" + msg + File.openAsString(prefix + "_error.txt"));

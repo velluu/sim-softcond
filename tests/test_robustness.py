@@ -291,7 +291,8 @@ def test_a_calibration_file_with_wrong_types_is_one_line(tmp_path, capsys, field
     json.dump(s, open(cal, "w"))
     rc = cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "b"), "--device", "cpu", "--load-calibration", cal,
                    "--error-file", ef])
-    err = capsys.readouterr().err
+    cap = capsys.readouterr()
+    err = cap.err + cap.out                        # with --error-file (FIJI) everything goes to stdout since 0.4.3
     assert rc == 2 and "Traceback" not in err and len(err.strip().splitlines()) == 1 and open(ef).read().strip()
 
 

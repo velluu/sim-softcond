@@ -15,6 +15,7 @@ dependencies = [
     "scipy>=1.13",
     "torch>=2.4",
     "tifffile>=2023.7.10",
+    "imagecodecs>=2024.6.1",                       # LZW and other compressed TIFFs from microscope software
     "matplotlib>=3.9",
 ]
 

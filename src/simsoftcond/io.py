@@ -4,16 +4,20 @@ import os
 import numpy as np
 
 
+TIFF_EXT = (".tif", ".tiff", ".btf")
+
+
 def read_any(path):
-    """TIFF (.tif/.tiff), MRC (.mrc, needs mrcfile) or NumPy (.npy) -> float32 array."""
+    """TIFF (.tif/.tiff/.btf), MRC (.mrc, needs mrcfile) or NumPy (.npy) -> array in the file's own number type
+    (integers or floats, float16 as float32): one acquisition at a time is converted to float32 later, so a long
+    time-lapse needs about its file size in memory, not 2.5 times it."""
     ext = os.path.splitext(path)[1].lower()
     if os.path.isdir(path):
         raise ValueError(f"{path} is a folder: give one raw stack file (.tif, .tiff, .mrc or .npy)")
     if not os.path.isfile(path):
         raise FileNotFoundError(f"no such file: {path}")
-    if ext in (".tif", ".tiff"):
-        import tifffile
-        a = tifffile.imread(path)
+    if ext in TIFF_EXT:
+        a = _read_tiff(path)
     elif ext == ".mrc":
         try:
             import mrcfile
@@ -32,7 +36,44 @@ def read_any(path):
         a = np.load(path)
     else:
         raise ValueError(f"unsupported file type {ext!r} (use .tif, .tiff, .mrc or .npy)")
-    return np.asarray(a, dtype=np.float32)
+    a = np.asarray(a)
+    if a.dtype.kind not in "iuf":
+        raise ValueError(f"{path}: pixel type {a.dtype} is not a number type sim-softcond reads (integers or floats)")
+    return a.astype(np.float32) if a.dtype == np.float16 else a
+
+
+def _read_tiff(path):
+    """One raw stack from a TIFF. Files that hold more than that are refused with what they hold, instead of being read
+    in part or with channels taken for time points (measured on OME-TIFF and multi-series files from microscope
+    software, audit 2026-11-29)."""
+    import logging
+    import tifffile
+    logging.getLogger("tifffile").setLevel(logging.ERROR)     # its own messages would come before ours
+    try:
+        with tifffile.TiffFile(path) as tf:
+            if len(tf.series) > 1:
+                raise ValueError(f"{path} holds {len(tf.series)} image series "
+                                 f"({', '.join(str(tuple(s.shape)) for s in tf.series)}): several positions, or a "
+                                 "preview image. Save one raw stack per TIFF")
+            s = tf.series[0]
+            dims = [(ax, n) for ax, n in zip(s.axes[:-2], s.shape[:-2]) if n > 1]
+            # colours stored as channels next to the frames (9 "channels" are the frames themselves, kept)
+            if len(dims) > 1 and any(ax == "C" and n != 9 for ax, n in dims):
+                raise ValueError(f"{path} has {dict(dims)['C']} channels (axes {s.axes}, shape {tuple(s.shape)}): "
+                                 "save each colour as its own stack and reconstruct it with its own --wavelength")
+            a = s.asarray()
+            n_ij = int((tf.imagej_metadata or {}).get("images", 0) or 0)
+            n_read = a.size // (a.shape[-1] * a.shape[-2]) if a.ndim >= 2 else 0
+            if n_ij > n_read:
+                raise ValueError(f"{path} is truncated or damaged: it lists {n_ij} images, {n_read} can be read")
+    except ValueError as e:
+        if "imagecodecs" in str(e) or "requires" in str(e):
+            raise ValueError(f"{path} is compressed with a codec that needs the imagecodecs package "
+                             "(pip install imagecodecs)") from e
+        raise
+    except (ImportError, ModuleNotFoundError) as e:
+        raise ValueError(f"{path} uses a compression this Python cannot read ({e}): pip install imagecodecs") from e
+    return a
 
 
 _UNIT_UM = {"micron": 1.0, "microns": 1.0, "um": 1.0, "\u00b5m": 1.0, "\u03bcm": 1.0, "nm": 1e-3, "nanometer": 1e-3,
@@ -42,7 +83,7 @@ _UNIT_UM = {"micron": 1.0, "microns": 1.0, "um": 1.0, "\u00b5m": 1.0, "\u03bcm":
 def read_pixel_size(path):
     """The pixel size in um a TIFF stores (OME PhysicalSizeX, or the ImageJ resolution with its unit, the same units the
     FIJI macro reads), or None for other files, a missing or unknown unit, or anything unreadable."""
-    if os.path.splitext(path)[1].lower() not in (".tif", ".tiff"):
+    if os.path.splitext(path)[1].lower() not in TIFF_EXT:
         return None
     try:
         import re
@@ -71,6 +112,10 @@ def split_acquisitions(a, frames=9, order="angle-major", angles=3, phases=3):
     commercial systems) or 'phase-major' (all angles at phase 1, then phase 2, ...),
     which is reordered to angle-major."""
     a = np.asarray(a)
+    a = a.reshape([n for i, n in enumerate(a.shape) if n != 1 or i >= a.ndim - 2])   # (9, 1, H, W) -> (9, H, W)
+    if a.ndim == 3 and a.shape[-1] % frames == 0 and a.shape[0] % frames and a.shape[-1] < min(a.shape[:2]):
+        raise ValueError(f"shape {a.shape}: the {a.shape[-1]} frames look like the last axis. Put them first "
+                         "(numpy: np.moveaxis(a, -1, 0))")
     if a.ndim == 2:
         raise ValueError("got a single 2D image: sim-softcond needs the raw SIM frames "
                          f"({frames} per acquisition), not a reconstructed image")
