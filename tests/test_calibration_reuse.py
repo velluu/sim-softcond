@@ -7,6 +7,7 @@ import tifffile
 import torch
 
 from simsoftcond import cli
+from simsoftcond.physics import brightest_acquisition
 from simsoftcond.infer import reconstruct
 from simsoftcond.model import WEIGHTS_FORMAT, UNetSR, tensor_sha256
 from simsoftcond.physics import (RAW_PX_UM, TRAIN_LAM_UM, TRAIN_N, TRAIN_NA, calibrated_processor,
@@ -100,7 +101,7 @@ def test_brightest_acquisition_is_the_default_calibration_source(tmp_path):
     obj = make_object(256, seed=3)
     dim, _ = simulate_sim(obj, photons=40.0, seed=1)
     bright, _ = simulate_sim(obj, photons=800.0, seed=1)
-    assert cli.brightest_acquisition(np.stack([dim, bright, dim]).astype(np.float32)) == 1
+    assert brightest_acquisition(np.stack([dim, bright, dim]).astype(np.float32)) == 1
     src = os.path.join(tmp_path, "tl.tif")
     tifffile.imwrite(src, np.concatenate([dim, bright], 0).astype(np.float32))
     o = os.path.join(tmp_path, "c")

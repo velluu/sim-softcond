@@ -27,15 +27,9 @@ class GpuCalibration:
         self.rf, self.pre, self.post = rf, pre, post
 
     def wiener(self, raw_t):
-        """reconstruct_rfftw with these filters, then the training normalisation (as physics.TorchWiener)."""
-        torch, Ny, Nx = self.cal.torch, self.cal.Ny, self.cal.Nx
-        imf = torch.fft.rfft2(raw_t) * self.pre[:, :Nx // 2 + 1]
-        c = torch.zeros((raw_t.shape[0], 2 * Ny, Nx + 1), dtype=torch.complex64, device=raw_t.device)
-        c[:, :Ny // 2, :Nx // 2 + 1] = imf[:, :Ny // 2, :Nx // 2 + 1]
-        c[:, 3 * Ny // 2:, :Nx // 2 + 1] = imf[:, Ny // 2:, :Nx // 2 + 1]
-        img2 = (torch.fft.irfft2(c, s=(2 * Ny, 2 * Nx)) * self.rf).sum(0)
-        rec = torch.fft.irfft2(torch.fft.rfft2(img2) * self.post[:, :Nx + 1], s=(2 * Ny, 2 * Nx))
-        return P.torch_normalize(rec)
+        """reconstruct_rfftw with these filters, then the training normalisation."""
+        Nx = self.cal.Nx
+        return P.wiener_rfftw_torch(raw_t, self.pre[:, :Nx // 2 + 1], self.rf, self.post[:, :Nx + 1])
 
     def processor(self):
         """A vendored processor with these estimates (calibration_report, calibration_state, saving).
@@ -56,9 +50,8 @@ class GpuCalibrator:
         import torch
         self.torch = torch
         self.dev = torch.device(device)
-        ph = dict(pixel_size_um=P.RAW_PX_UM, na=P.TRAIN_NA, n_immersion=P.TRAIN_N, wavelength_um=P.TRAIN_LAM_UM,
-                  angles=P.TRAIN_ANGLES, phases=P.TRAIN_PHASES)
-        ph.update({k: v for k, v in (physics or {}).items() if v is not None})
+        ph = P.merge_physics(dict(pixel_size_um=P.RAW_PX_UM, na=P.TRAIN_NA, n_immersion=P.TRAIN_N,
+                                  wavelength_um=P.TRAIN_LAM_UM, angles=P.TRAIN_ANGLES, phases=P.TRAIN_PHASES), physics)
         self.phys, self.angles, self.phases = ph, int(ph["angles"]), int(ph["phases"])
         p = P._new_processor(ph["pixel_size_um"], ph["na"], ph["n_immersion"], ph["wavelength_um"], self.angles, self.phases)
         self.proc = p
@@ -251,19 +244,27 @@ class GpuCalibrator:
     def _filters(self, ckx, cky, pp, ampl, M):
         torch, nb = self.torch, self.nb
         ph = self.ph
-        # reconstruction factors: M[0, i].real + sum_j Re(outer(exp(1j (ph cky yy + p)) M[j+1, i] 4 / ampl, exp(1j ph ckx xx)))
+        # reconstruction factors: M[0, i].real + sum_j Re(c_ij O_j), with O_j = outer(exp(1j (ph cky_j yy + p_j)),
+        # exp(1j ph ckx_j xx)) and c_ij = M[j+1, i] 4 / ampl_j. Re(c O) = Re(c) Re(O) - Im(c) Im(O), so the nb outer
+        # products are built once (float64, as the CPU sums them in 32-bit: largest difference 2.8e-4 measured in I30)
         vy = [torch.exp(1j * (np.single(ph * cky[j]).item() * self.yy_f + np.single(pp[j]).item()).to(torch.float32))
               for j in range(nb)]
         vx = [torch.exp(1j * (np.single(ph * ckx[j]).item() * self.xx_f).to(torch.float32)) for j in range(nb)]
+        re_o, im_o = [], []
+        for j in range(nb):
+            o = torch.outer(vy[j].to(torch.complex128), vx[j].to(torch.complex128))
+            re_o.append(o.real.contiguous())
+            im_o.append(o.imag.contiguous())
+            del o
         rf = []
         for i in range(self.ns):
             acc = torch.zeros((2 * self.Ny, 2 * self.Nx), dtype=torch.float64, device=self.dev)
             for j in range(nb):
-                cyj = vy[j].to(torch.complex128) * complex(M[j + 1, i] * 4 / np.float64(ampl[j, 0]))
-                cxj = vx[j].to(torch.complex128)
-                acc += torch.outer(cyj.real, cxj.real) - torch.outer(cyj.imag, cxj.imag)
+                c = complex(M[j + 1, i] * 4 / np.float64(ampl[j, 0]))
+                acc += c.real * re_o[j] - c.imag * im_o[j]
             rf.append((M[0, i].real + acc).to(torch.float32))
         rf = torch.stack(rf)
+        del re_o, im_o
         # Wiener filter
         wf = torch.zeros((2 * self.Ny, 2 * self.Nx), dtype=torch.float32, device=self.dev)
         mtot = torch.zeros_like(wf, dtype=torch.bool)

@@ -19,7 +19,7 @@ import torch.nn as nn
 
 from .infer import build_input
 from .model import WEIGHTS_FORMAT, tensor_sha256
-from .physics import normalize, wiener_sim
+from .physics import check_stack, merge_physics, normalize, wiener_sim
 
 
 class WeightedL1(nn.Module):
@@ -54,10 +54,9 @@ def training_loss(pred, target, _l1=WeightedL1(5.0), _ffl=LogFocalFrequencyLoss(
 
 def prepare_pair(stack, reference, meta, physics=None):
     """One raw acquisition (9, H, W) and its high-SNR reference (2H, 2W) -> (x (10, H, W), y (1, 2H, 2W))."""
-    phys = dict(meta["physics"])
-    if physics:
-        phys.update({k: v for k, v in physics.items() if v is not None})
+    phys = merge_physics(meta["physics"], physics)
     stack = np.asarray(stack, dtype=np.float32)
+    check_stack(stack, phys["angles"] * phys["phases"])
     ref = np.asarray(reference, dtype=np.float32)
     if ref.shape != (2 * stack.shape[1], 2 * stack.shape[2]):
         raise ValueError(f"reference {ref.shape} must be twice the raw frame size {stack.shape[1:]}")
@@ -75,7 +74,17 @@ def _d4(t, k, flip):
 def finetune(model, pairs, steps=1000, lr=5e-5, batch=12, patch=128, device="cpu", seed=0, log=None,
              snapshots=()):
     """pairs: list of (x (10, H, W), y (1, 2H, 2W)) float32 from prepare_pair. Returns (model, history,
-    {step: state_dict} for the requested snapshot steps). The input model is not modified."""
+    {step: state_dict} for the requested snapshot steps). The input model is not modified.
+
+    The training patch is the same size for every pair: `patch`, or the smallest field if that is smaller, rounded
+    down to a multiple of 8 (the U-Net pools three times)."""
+    if not pairs:
+        raise ValueError("no training pairs: every reference field needs at least one raw stack")
+    if steps < 1:
+        raise ValueError(f"steps must be at least 1, got {steps}")
+    p = min([patch] + [min(x.shape[-2:]) for x, _ in pairs]) // 8 * 8
+    if p < 8:
+        raise ValueError("fields are too small to train on")
     m = copy.deepcopy(model).to(device).float()
     m.train()
     for mod in m.modules():
@@ -94,7 +103,6 @@ def finetune(model, pairs, steps=1000, lr=5e-5, batch=12, patch=128, device="cpu
         for _ in range(batch):
             i = ri(len(xs))
             h, w = xs[i].shape[-2:]
-            p = min(patch, h, w)
             r0, c0 = ri(h - p + 1), ri(w - p + 1)
             k, fl = ri(4), bool(ri(2))
             xb.append(_d4(xs[i][:, r0:r0 + p, c0:c0 + p], k, fl))
@@ -121,8 +129,7 @@ def finetune(model, pairs, steps=1000, lr=5e-5, batch=12, patch=128, device="cpu
 def calibrated_meta(meta, model, name, n_fields, n_stacks, physics=None, **settings):
     """Metadata for the calibrated weights: the base model's, plus the calibration record and a new hash."""
     out = {k: copy.deepcopy(v) for k, v in meta.items() if k != "state_dict"}
-    if physics:
-        out["physics"].update({k: v for k, v in physics.items() if v is not None})
+    out["physics"] = merge_physics(out["physics"], physics)
     out["calibration"] = dict(base_name=meta["name"], base_tensor_sha256=meta["tensor_sha256"],
                               n_fields=int(n_fields), n_stacks=int(n_stacks),
                               date=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

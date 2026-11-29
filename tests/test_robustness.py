@@ -1,0 +1,172 @@
+"""v0.4: regressions for the faults found in the 2026-11-29 review (each test failed on v0.3)."""
+import numpy as np
+import pytest
+import torch
+
+from simsoftcond import cli
+from simsoftcond import physics as P
+from simsoftcond.adapt import finetune
+from simsoftcond.infer import departure_map, reconstruct
+from simsoftcond.io import write_tiff
+from simsoftcond.model import UNetSR, WEIGHTS_FORMAT, load_weights, tensor_sha256
+from simsoftcond.simulate import make_object, simulate_sim
+
+cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+
+
+def _meta(model):
+    return dict(format=WEIGHTS_FORMAT, name="t", structure="none", arch="unet", in_ch=10, base=16, scale=2,
+                tensor_sha256=tensor_sha256(model.state_dict()),
+                physics=dict(pixel_size_um=P.RAW_PX_UM, na=P.TRAIN_NA, n=P.TRAIN_N, wavelength_um=P.TRAIN_LAM_UM,
+                             angles=3, phases=3))
+
+
+def _weights(tmp_path):
+    torch.manual_seed(0)
+    m = UNetSR(in_ch=10, base=16, scale=2).eval()
+    f = str(tmp_path / "w.pt")
+    torch.save(dict(_meta(m), state_dict=m.state_dict()), f)
+    return f
+
+
+@cuda
+def test_selftest_without_weights_runs_on_cuda(capsys):
+    assert cli.main(["selftest"]) == 0
+    assert "SELFTEST PASS" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("shape", [(9, 64, 80), (9, 1400, 1400)])
+def test_torch_normalize_matches_numpy_at_any_size(shape):
+    x = np.random.default_rng(0).gamma(2.0, 100.0, size=shape).astype(np.float32)
+    a = P.normalize(x).astype(np.float32)
+    b = P.torch_normalize(torch.from_numpy(x)).numpy()
+    assert np.max(np.abs(a - b)) < 1e-6
+
+
+@cuda
+def test_gpu_path_reconstructs_frames_above_the_quantile_limit():
+    torch.manual_seed(0)
+    m = UNetSR(in_ch=10, base=16, scale=2).eval().cuda()
+    raw, _ = simulate_sim(make_object(2 * 1376, seed=2), seed=2)       # 9 x 1376 x 1376 > 2**24 elements
+    r = reconstruct(raw, m, _meta(m), tta=1, device="cuda", diagnostics=False)
+    assert r["sr"].shape == (2752, 2752) and np.isfinite(r["sr"]).all()
+    assert r["calibration"]["method"].startswith("calibrated on the GPU")
+
+
+class Payload:
+    """Stands in for an object a malicious weights file would unpickle."""
+
+
+def test_load_weights_refuses_pickled_code(tmp_path):
+    f = str(tmp_path / "bad.pt")
+    torch.save(dict(format=WEIGHTS_FORMAT, extra=Payload()), f)
+    with pytest.raises(ValueError, match="not a sim-softcond weights file"):
+        load_weights(f)
+
+
+@pytest.mark.parametrize("case", ["8 frames", "blank", "too small", "missing file", "bad index", "nan"])
+def test_cli_user_errors_are_one_line(tmp_path, capsys, case):
+    import tifffile
+    w = _weights(tmp_path)
+    f = str(tmp_path / "in.tif")
+    raw, _ = simulate_sim(make_object(256, seed=3), seed=3)
+    extra = []
+    if case == "8 frames":
+        tifffile.imwrite(f, np.asarray(raw[:8], np.float32))
+    elif case == "blank":
+        tifffile.imwrite(f, np.zeros((9, 128, 128), np.uint16))
+    elif case == "too small":
+        tifffile.imwrite(f, np.asarray(raw[:, :40, :40], np.float32))
+    elif case == "missing file":
+        f = str(tmp_path / "nope.tif")
+    elif case == "bad index":
+        tifffile.imwrite(f, np.asarray(raw, np.float32))
+        extra = ["--reuse-calibration", "--calibrate-on", "5"]
+    elif case == "nan":
+        r = np.asarray(raw, np.float32)
+        r[0, 3, 3] = np.nan
+        tifffile.imwrite(f, r)
+    rc = cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--tta", "1", "--device", "cpu"] + extra)
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "Traceback" not in err and err.startswith("sim-softcond: error:") and len(err.strip().splitlines()) == 1
+
+
+def test_time_series_tiff_is_frames_not_slices(tmp_path):
+    import tifffile
+    f = str(tmp_path / "t.tif")
+    write_tiff(f, np.zeros((3, 32, 32), np.float32), pixel_size_um=0.0313)
+    with tifffile.TiffFile(f) as t:
+        md = t.imagej_metadata
+    assert md.get("frames") == 3 and md.get("slices", 1) == 1 and md.get("unit") == "um"
+
+
+def test_finetune_on_small_and_unequal_fields():
+    torch.manual_seed(0)
+    m = UNetSR(in_ch=10, base=16, scale=2).eval()
+    rng = np.random.default_rng(0)
+    pairs = [(rng.random((10, 70, 70), dtype=np.float32), rng.random((1, 140, 140), dtype=np.float32)),
+             (rng.random((10, 66, 90), dtype=np.float32), rng.random((1, 132, 180), dtype=np.float32))]
+    net, hist, _ = finetune(m, pairs, steps=2, batch=4, device="cpu")
+    assert len(hist) == 2 and np.isfinite(hist[-1][1])
+
+
+def test_finetune_guards():
+    m = UNetSR(in_ch=10, base=16, scale=2).eval()
+    with pytest.raises(ValueError, match="no training pairs"):
+        finetune(m, [], steps=5)
+    pair = (np.zeros((10, 64, 64), np.float32), np.zeros((1, 128, 128), np.float32))
+    with pytest.raises(ValueError, match="steps"):
+        finetune(m, [pair], steps=0)
+
+
+def test_calibration_reuse_refuses_a_changed_estimator_sequence(monkeypatch):
+    raw, _ = simulate_sim(make_object(256, seed=4), seed=4)
+    rn = P.normalize(np.asarray(raw, np.float32)).astype(np.float32)
+    state = P.calibration_state(P.calibrated_processor(rn), dict(pixel_size_um=P.RAW_PX_UM, na=P.TRAIN_NA,
+                                                                 n=P.TRAIN_N, wavelength_um=P.TRAIN_LAM_UM))
+    P.calibrated_processor(rn, state=state)                         # the normal sequence passes
+    orig = P._new_processor
+
+    def no_phases(*a, **k):
+        p = orig(*a, **k)
+        p.usePhases = False                                          # the vendored loop then refines once per band
+        return p
+    monkeypatch.setattr(P, "_new_processor", no_phases)
+    with pytest.raises(RuntimeError, match="calibration reuse"):
+        P.calibrated_processor(rn, state=state)
+
+
+@cuda
+def test_gpu_calibrator_cache_is_bounded():
+    from simsoftcond import infer
+    infer._GPU_CALIBRATORS.clear()
+    g = dict(pixel_size_um=P.RAW_PX_UM, na=P.TRAIN_NA, n_immersion=P.TRAIN_N, wavelength_um=P.TRAIN_LAM_UM,
+             angles=3, phases=3)
+    for n in (64, 72, 80, 96, 112, 128):
+        infer._gpu_calibrator("cuda", (n, n), g)
+    assert len(infer._GPU_CALIBRATORS) == infer._GPU_CALIBRATORS_MAX
+
+
+@cuda
+def test_gpu_calibration_matches_cpu_on_non_square_frames():
+    from simsoftcond.gpucal import GpuCalibrator
+    raw, _ = simulate_sim(make_object(512, seed=7), seed=7)
+    rn = P.normalize(np.asarray(raw, np.float32)[:, :256, :320]).astype(np.float32)
+    p = P.calibrated_processor(rn)
+    w_cpu, _ = P.wiener_from_processor(p, rn)
+    x = torch.as_tensor(rn, device="cuda")
+    g = GpuCalibrator(rn.shape[1:], device="cuda")(x)
+    assert np.allclose(g.kx, p.kx, rtol=0, atol=1e-6) and np.allclose(g.ky, p.ky, rtol=0, atol=1e-6)
+    assert np.max(np.abs(g.wiener(x).cpu().numpy() - w_cpu)) < 1e-4
+
+
+def test_departure_map_closed_form_equals_least_squares():
+    rng = np.random.default_rng(1)
+    w = rng.random((64, 64)).astype(np.float32)
+    sr = (0.7 * w + 0.1 + 0.01 * rng.random((64, 64))).astype(np.float32)
+    a = np.vstack([w.ravel(), np.ones(w.size)]).T
+    coef, *_ = np.linalg.lstsq(a, sr.ravel(), rcond=None)
+    from scipy.ndimage import gaussian_filter
+    ref = np.abs(gaussian_filter(sr, 3.0) - gaussian_filter((coef[0] * w + coef[1]).astype(np.float32), 3.0))
+    assert np.max(np.abs(departure_map(sr, w) - ref)) < 1e-6

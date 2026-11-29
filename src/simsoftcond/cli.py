@@ -14,6 +14,8 @@ import time
 
 import numpy as np
 
+from . import __version__
+
 
 def _device(name):
     import torch
@@ -23,6 +25,17 @@ def _device(name):
 
 
 STRUCTURES = ("CCPs", "Microtubules", "F-actin", "ER")
+
+
+class UserError(Exception):
+    """A problem with the input or the options: printed as one line, no traceback."""
+
+
+def _index(s):
+    try:
+        return int(s)
+    except ValueError:
+        raise UserError(f"--calibrate-on takes 'brightest' or an acquisition index, got {s!r}") from None
 
 
 def _weight_names(w):
@@ -46,48 +59,41 @@ def _resolve_weights(w):
         cand = os.path.join(root, name)
         if root and os.path.exists(cand):
             return cand
-    raise SystemExit(f"weights {w!r} not found (give a path, or set SIMSOFTCOND_WEIGHTS to the folder that holds "
-                     "biosr-<structure>-unet-w2[-b16][-robust].pt and use <structure>[-b16][-robust])")
+    raise UserError(f"weights {w!r} not found (give a path, or set SIMSOFTCOND_WEIGHTS to the folder that holds "
+                    "biosr-<structure>-unet-w2[-b16][-robust].pt and use <structure>[-b16][-robust])")
 
 
 def cmd_recon(a):
     from .infer import reconstruct
     from .io import read_any, split_acquisitions, write_tiff
     from .model import load_weights
+    from .physics import calibrate_series, merge_physics, processor_from_state
     dev = _device(a.device)
     model, meta = load_weights(_resolve_weights(a.weights), device=dev)
     phys = meta["physics"]
-    nfr = phys["angles"] * phys["phases"]
-    acqs = split_acquisitions(read_any(a.input), frames=nfr, order=a.order,
+    acqs = split_acquisitions(read_any(a.input), frames=phys["angles"] * phys["phases"], order=a.order,
                               angles=phys["angles"], phases=phys["phases"])
     out = a.output or os.path.splitext(a.input)[0] + "_softcond"
     override = dict(pixel_size_um=a.pixel_size, wavelength_um=a.wavelength, na=a.na)
-    px = a.pixel_size or phys["pixel_size_um"]
     if a.pixel_size and abs(a.pixel_size - phys["pixel_size_um"]) / phys["pixel_size_um"] > 0.05:
         print(f"WARNING: pixel size {a.pixel_size} um differs from the training data "
               f"({phys['pixel_size_um']} um): the network sees a different sampling than it learned",
               file=sys.stderr)
-    phys = dict(phys)
-    phys.update({k: v for k, v in override.items() if v is not None})
-    pargs = dict(pixel_size_um=phys["pixel_size_um"], na=phys["na"], n_immersion=phys["n"],
-                 wavelength_um=phys["wavelength_um"], angles=phys["angles"], phases=phys["phases"])
-    from .physics import calibrated_processor, calibration_state, normalize
-    proc, cal_mode, state = None, "every acquisition calibrated on its own frames", None
+    phys = merge_physics(phys, override)
+    px = phys["pixel_size_um"]
+    proc, cal_mode = None, "every acquisition calibrated on its own frames"
     if a.load_calibration:
-        state = json.load(open(a.load_calibration))
-        if list(state.get("shape", [])) != [int(acqs.shape[2]), int(acqs.shape[3])]:
-            raise SystemExit(f"calibration {a.load_calibration} is for frames {state.get('shape')}, these are "
-                             f"{acqs.shape[2]}x{acqs.shape[3]}")
+        with open(a.load_calibration) as fh:
+            state = json.load(fh)
         for k in ("pixel_size_um", "na", "wavelength_um"):
             if abs(state["physics"][k] - phys[k]) > 1e-6 * max(1.0, abs(phys[k])):
                 print(f"WARNING: calibration {a.load_calibration} was made with {k} {state['physics'][k]}, "
                       f"this run uses {phys[k]}", file=sys.stderr)
-        proc = calibrated_processor(normalize(acqs[0]).astype(np.float32), state=state, **pargs)
+        proc = processor_from_state(state, acqs[0], phys)
         cal_mode = f"loaded from {a.load_calibration} ({state.get('source', '')})"
     elif a.reuse_calibration or a.save_calibration:
-        k = brightest_acquisition(acqs) if a.calibrate_on == "brightest" else min(max(int(a.calibrate_on), 0), len(acqs) - 1)
-        proc = calibrated_processor(normalize(acqs[k]).astype(np.float32), **pargs)
-        state = calibration_state(proc, phys, source=f"{os.path.basename(a.input)} acquisition {k}")
+        on = a.calibrate_on if a.calibrate_on == "brightest" else _index(a.calibrate_on)
+        proc, state, k = calibrate_series(acqs, phys, on=on, source=os.path.basename(a.input))
         if a.save_calibration:
             with open(a.save_calibration, "w") as fh:
                 json.dump(state, fh, indent=1)
@@ -95,18 +101,19 @@ def cmd_recon(a):
         cal_mode = f"calibrated once on acquisition {k}, reused for all {len(acqs)}"
         if not a.reuse_calibration:
             proc, cal_mode = None, "every acquisition calibrated on its own frames"
-    if proc is not None:
-        proc._softcond_report = state["report"]
-    elif str(dev).startswith("cuda") and a.gpu_calibration in ("auto", "on"):
+    if proc is None and str(dev).startswith("cuda") and a.gpu_calibration in ("auto", "on"):
         cal_mode += ", on the GPU"
     res = {k: [] for k in ("sr", "wiener", "tta_std", "departure")}
     calibs, warns, times = [], [], []
     t0 = time.time()
     for i, st in enumerate(acqs):
         t1 = time.time()
-        r = reconstruct(st, model, meta, tta=a.tta, device=dev, physics=override, calibration=proc,
-                        gpu_wiener={"auto": "auto", "on": True, "off": False}[a.gpu_wiener], diagnostics=not a.no_diagnostics,
-                        gpu_calibration=a.gpu_calibration)
+        try:
+            r = reconstruct(st, model, meta, tta=a.tta, device=dev, physics=override, calibration=proc,
+                            gpu_wiener={"auto": "auto", "on": True, "off": False}[a.gpu_wiener],
+                            diagnostics=not a.no_diagnostics, gpu_calibration=a.gpu_calibration)
+        except (ValueError, np.linalg.LinAlgError) as e:
+            raise UserError(f"acquisition {i} of {len(acqs)}: {e}") from e
         times.append(time.time() - t1)
         for k in res:
             res[k].append(r[k])
@@ -151,13 +158,19 @@ def cmd_calibrate(a):
     model, meta = load_weights(_resolve_weights(a.weights), device="cpu")
     phys = dict(meta["physics"])
     override = dict(pixel_size_um=a.pixel_size, wavelength_um=a.wavelength, na=a.na)
-    refs = sorted(glob.glob(os.path.join(a.pairs, "*_ref.tif")) + glob.glob(os.path.join(a.pairs, "*_ref.tiff")))
+    if a.steps < 1:
+        raise UserError(f"--steps must be at least 1, got {a.steps}")
+    if not os.path.isdir(a.pairs):
+        raise UserError(f"no such folder: {a.pairs}")
+    pd = glob.escape(a.pairs)
+    refs = sorted(glob.glob(os.path.join(pd, "*_ref.tif")) + glob.glob(os.path.join(pd, "*_ref.tiff")))
     if not refs:
-        raise SystemExit(f"no <field>_ref.tif in {a.pairs}")
+        raise UserError(f"no <field>_ref.tif in {a.pairs}")
     pairs, fields = [], 0
     for rp in refs:
         field = os.path.basename(rp).rsplit("_ref.", 1)[0]
-        raws = sorted(f for f in glob.glob(os.path.join(a.pairs, f"{field}_raw*")) if f.lower().endswith((".tif", ".tiff")))
+        raws = sorted(f for f in glob.glob(os.path.join(glob.escape(a.pairs), f"{glob.escape(field)}_raw*"))
+                      if f.lower().endswith((".tif", ".tiff")))
         if not raws:
             print(f"WARNING: {field}: reference without raw stacks, skipped", file=sys.stderr)
             continue
@@ -167,6 +180,8 @@ def cmd_calibrate(a):
             for st in split_acquisitions(read_any(f), frames=phys["angles"] * phys["phases"], order=a.order,
                                          angles=phys["angles"], phases=phys["phases"]):
                 pairs.append(prepare_pair(st, ref, meta, physics=override))
+    if not pairs:
+        raise UserError(f"no <field>_raw*.tif next to any reference in {a.pairs}")
     print(f"{fields} field(s), {len(pairs)} raw stack(s), fine-tuning {a.steps} steps on {dev}")
     t0 = time.time()
     net, hist, _ = finetune(model, pairs, steps=a.steps, lr=a.lr, device=dev, seed=a.seed,
@@ -196,16 +211,17 @@ def cmd_selftest(a):
     n = 128
     obj = make_object(2 * n, seed=1)
     raw, truth = simulate_sim(obj, seed=1)
+    dev = _device(a.device)
     if a.weights:
-        model, meta = load_weights(_resolve_weights(a.weights), device=_device(a.device))
+        model, meta = load_weights(_resolve_weights(a.weights), device=dev)
     else:
         torch.manual_seed(0)
-        model = UNetSR(in_ch=10, base=16, scale=2).eval()
+        model = UNetSR(in_ch=10, base=16, scale=2).eval().to(dev)
         meta = dict(format=WEIGHTS_FORMAT, name="random-init-base16", structure="none", arch="unet",
                     in_ch=10, base=16, scale=2, tensor_sha256=tensor_sha256(model.state_dict()),
                     physics=dict(pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n=TRAIN_N,
                                  wavelength_um=TRAIN_LAM_UM, angles=3, phases=3))
-    r = reconstruct(raw, model, meta, tta=2, device=_device(a.device))
+    r = reconstruct(raw, model, meta, tta=2, device=dev)
     fs = sorted(x["carrier_cyc_per_um"] for x in r["calibration"]["angles"])
     angs = sorted(x["angle_deg"] % 180 for x in r["calibration"]["angles"])
     f_err = max(abs(f - truth["carrier_cyc_per_um"]) / truth["carrier_cyc_per_um"] for f in fs)
@@ -218,28 +234,24 @@ def cmd_selftest(a):
           f"{', '.join(f'{x:.1f}' for x in angs)} deg (max error {a_err:.2f} deg) -> "
           f"{'PASS' if ok_cal else 'FAIL'}")
     print(f"network path: output {r['sr'].shape}, finite {bool(np.isfinite(r['sr']).all())}, "
-          f"model {meta['name']} -> {'PASS' if ok_shape else 'FAIL'}")
+          f"model {meta['name']}, {dev} -> {'PASS' if ok_shape else 'FAIL'}")
     print("SELFTEST", "PASS" if (ok_cal and ok_shape) else "FAIL")
     return 0 if (ok_cal and ok_shape) else 1
-
-
-def brightest_acquisition(acqs):
-    """Index of the acquisition with the most signal above background (mean minus the 1st percentile of its frames).
-    A calibration estimated there is the most reliable one to reuse across a time-lapse."""
-    sig = [float(np.mean(x) - np.percentile(x, 1)) for x in acqs]
-    return int(np.argmax(sig))
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="sim-softcond", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version", version=f"sim-softcond {__version__}")
+    ap.add_argument("--debug", action="store_true", help="show the full Python traceback on an error")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("recon", help="reconstruct raw SIM stack(s)")
     r.add_argument("input", help="raw stack: .tif/.tiff/.mrc/.npy, (9,H,W) or (T,9,H,W) or (T*9,H,W)")
     r.add_argument("--weights", "-w", required=True,
                    help="weights file, or a structure name with $SIMSOFTCOND_WEIGHTS set")
     r.add_argument("-o", "--output", help="output prefix (default: <input>_softcond)")
-    r.add_argument("--tta", type=int, default=8, help="flip/rotation averages, 1 to 8 (default 8)")
+    r.add_argument("--tta", type=int, default=8, choices=range(1, 9), metavar="1-8",
+                   help="flip/rotation averages, 1 to 8 (default 8)")
     r.add_argument("--device", default="auto", help="auto, cpu, cuda, cuda:1 ...")
     r.add_argument("--order", default="angle-major", choices=("angle-major", "phase-major"))
     r.add_argument("--pixel-size", type=float, help="raw camera pixel at the sample, um (default: training value)")
@@ -283,8 +295,20 @@ def main(argv=None):
     s.add_argument("--device", default="auto")
     s.set_defaults(fn=cmd_selftest)
     a = ap.parse_args(argv)
-    rc = a.fn(a)
-    return rc or 0
+    try:
+        return a.fn(a) or 0
+    except (UserError, ValueError, FileNotFoundError, IsADirectoryError, PermissionError) as e:
+        if a.debug:
+            raise
+        print(f"sim-softcond: error: {e}", file=sys.stderr)
+        return 2
+    except RuntimeError as e:
+        if a.debug:
+            raise
+        msg = str(e).splitlines()[0] if str(e) else type(e).__name__
+        hint = " (the GPU ran out of memory: try --tta 1, --device cpu or a smaller crop)" if "out of memory" in msg else ""
+        print(f"sim-softcond: error: {msg}{hint}. Run with --debug for the full traceback.", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

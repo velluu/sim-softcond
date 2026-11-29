@@ -22,6 +22,31 @@ TRAIN_N = 1.515
 TRAIN_LAM_UM = 0.525
 TRAIN_ANGLES = 3
 TRAIN_PHASES = 3
+# Smallest raw frame accepted. Measured on simulated noise-free acquisitions (5 seeds each): the calibrated
+# carrier is off by up to 2.5 % at 32 px, 1.8 % at 48 px and 0.46 % at 64 px. A 2 % carrier error already
+# costs the published networks their gain in 2 of 4 BioSR structures.
+MIN_FRAME_PX = 64
+
+
+def merge_physics(base, override=None):
+    """The weights file's physics with the non-None values of `override` on top."""
+    out = dict(base)
+    out.update({k: v for k, v in (override or {}).items() if v is not None})
+    return out
+
+
+def check_stack(stack, frames):
+    """Raise a ValueError a user can act on if `stack` cannot be one raw SIM acquisition."""
+    if stack.ndim != 3 or stack.shape[0] != frames:
+        raise ValueError(f"expected one acquisition of {frames} raw frames, got an array of shape {stack.shape}")
+    h, w = stack.shape[1:]
+    if min(h, w) < MIN_FRAME_PX:
+        raise ValueError(f"frames are {h} x {w} px, the Wiener calibration needs at least "
+                         f"{MIN_FRAME_PX} x {MIN_FRAME_PX} px (crop a larger region)")
+    if not np.isfinite(stack).all():
+        raise ValueError("the raw frames contain NaN or infinite values")
+    if float(stack.max()) == float(stack.min()):
+        raise ValueError("the acquisition is blank (every pixel has the same value)")
 
 
 def norm_scale(x, p_low=0.1, p_high=99.9):
@@ -77,6 +102,7 @@ def calibrated_processor(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersio
     if stack.ndim != 3 or stack.shape[0] != angles * phases:
         raise ValueError(f"expected ({angles * phases}, H, W), got {stack.shape}")
     p = _new_processor(pixel_size_um, na, n_immersion, wavelength_um, angles, phases)
+    n = None
     if state is not None:
         if state.get("format") != CAL_FORMAT:
             raise ValueError(f"not a {CAL_FORMAT} calibration")
@@ -102,23 +128,21 @@ def calibrated_processor(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersio
         p._coarseFindCarrier, p._refineCarrier, p.find_phase = coarse, refine, find_phase
     with contextlib.redirect_stdout(io.StringIO()):
         p.calibrate(stack)
+    if n is not None and n != {"c": nb, "r": 2 * nb, "f": nb}:
+        # The saved values are handed out by call order. The vendored _calibrate (usePhases) asks for the coarse
+        # carrier and the phases once per band and refines twice per band. Any other count means they went to
+        # the wrong bands, so stop instead of returning wrong filters.
+        raise RuntimeError(f"calibration reuse: the vendored calibration called the estimators {n} times, expected "
+                           f"{dict(c=nb, r=2 * nb, f=nb)}")
     return p
 
 
 def wiener_from_processor(p, stack):
     """Wiener image (2H, 2W) in [0, 1] from a calibrated processor (reconstruct_rfftw, then the training normalisation)."""
     stack = np.ascontiguousarray(stack, dtype=np.float32)
-    rec, used = None, None
+    used = "reconstruct_rfftw"                     # the method the published networks were trained with, no fallback
     with contextlib.redirect_stdout(io.StringIO()):
-        for meth in ("reconstruct_rfftw", "reconstruct_ocv", "reconstruct_pytorch"):
-            try:
-                rec = np.asarray(getattr(p, meth)(stack), dtype=np.float32)
-                used = meth
-                break
-            except Exception:
-                continue
-    if rec is None:
-        raise RuntimeError("every Wiener reconstruction method failed")
+        rec = np.asarray(p.reconstruct_rfftw(stack), dtype=np.float32)
     rec = normalize(rec).astype(np.float32)
     h, w = stack.shape[1:]
     if rec.shape != (2 * h, 2 * w) or not np.isfinite(rec).all():
@@ -139,6 +163,46 @@ def calibration_state(p, physics, source=""):
                                           physics["wavelength_um"]))
 
 
+def brightest_acquisition(acqs):
+    """Index of the acquisition with the most signal above background (mean minus the 1st percentile of its frames).
+    A calibration estimated there is the most reliable one to reuse across a time-lapse."""
+    sig = [float(np.mean(x) - np.percentile(x, 1)) for x in acqs]
+    return int(np.argmax(sig))
+
+
+def calibrate_series(acqs, physics, on="brightest", source=""):
+    """Calibrate the Wiener step once for a time-lapse (T, angles*phases, H, W) of raw acquisitions.
+
+    on: 'brightest' (default) or an acquisition index. Returns (processor, state, index): pass the processor to
+    reconstruct(..., calibration=processor) for every acquisition, save `state` as JSON to reuse it later."""
+    acqs = np.asarray(acqs)
+    if on == "brightest":
+        k = brightest_acquisition(acqs)
+    else:
+        k = int(on)
+        if not 0 <= k < len(acqs):
+            raise ValueError(f"calibration acquisition {k} does not exist (the series has {len(acqs)})")
+    check_stack(acqs[k], physics["angles"] * physics["phases"])
+    p = calibrated_processor(normalize(acqs[k]).astype(np.float32), pixel_size_um=physics["pixel_size_um"],
+                             na=physics["na"], n_immersion=physics["n"], wavelength_um=physics["wavelength_um"],
+                             angles=physics["angles"], phases=physics["phases"])
+    state = calibration_state(p, physics, source=f"{source} acquisition {k}".strip())
+    p._softcond_report = state["report"]
+    return p, state, k
+
+
+def processor_from_state(state, acq, physics):
+    """A processor that reuses a saved calibration (calibration_state) on frames of the same size as `acq`."""
+    shape = [int(acq.shape[-2]), int(acq.shape[-1])]
+    if list(state.get("shape", [])) != shape:
+        raise ValueError(f"the calibration is for frames {state.get('shape')}, these are {shape[0]} x {shape[1]}")
+    p = calibrated_processor(normalize(acq).astype(np.float32), pixel_size_um=physics["pixel_size_um"],
+                             na=physics["na"], n_immersion=physics["n"], wavelength_um=physics["wavelength_um"],
+                             angles=physics["angles"], phases=physics["phases"], state=state)
+    p._softcond_report = state["report"]
+    return p
+
+
 def wiener_sim(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersion=TRAIN_N,
                wavelength_um=TRAIN_LAM_UM, angles=TRAIN_ANGLES, phases=TRAIN_PHASES):
     """Noisy-data-calibrated generalised Wiener SIM reconstruction.
@@ -151,34 +215,57 @@ def wiener_sim(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersion=TRAIN_N,
     return rec, calibration_report(p, used, pixel_size_um, na, wavelength_um)
 
 
+def wiener_rfftw_torch(raw_norm_t, pre, rf, post):
+    """The vendored reconstruct_rfftw on a GPU, then the training normalisation.
+
+    raw_norm_t (n, Ny, Nx) normalised frames, pre (Ny, Nx // 2 + 1) prefilter, rf (n, 2Ny, 2Nx) reconstruction
+    factors, post (2Ny, Nx + 1) Wiener postfilter (the rfft halves of the processor's filters). Returns (2Ny, 2Nx)."""
+    import torch
+    n, Ny, Nx = raw_norm_t.shape
+    imf = torch.fft.rfft2(raw_norm_t) * pre
+    c = torch.zeros((n, 2 * Ny, Nx + 1), dtype=torch.complex64, device=raw_norm_t.device)
+    c[:, :Ny // 2, :Nx // 2 + 1] = imf[:, :Ny // 2, :Nx // 2 + 1]
+    c[:, 3 * Ny // 2:, :Nx // 2 + 1] = imf[:, Ny // 2:, :Nx // 2 + 1]
+    img2 = (torch.fft.irfft2(c, s=(2 * Ny, 2 * Nx)) * rf).sum(0)
+    return torch_normalize(torch.fft.irfft2(torch.fft.rfft2(img2) * post, s=(2 * Ny, 2 * Nx)))
+
+
 class TorchWiener:
-    """The cached-calibration Wiener step on a GPU: reconstruct_rfftw with the processor's filters in torch,
-    then the training normalisation (torch.quantile). Equal to the CPU path within about 1e-6."""
+    """The Wiener step of a calibrated CPU processor, run on a GPU (a reused calibration in a time-lapse)."""
 
     def __init__(self, p, device):
         import torch
-        self.torch = torch
-        self.Ny, self.Nx = p.Ny, p.Nx
         self.pre = torch.as_tensor(np.ascontiguousarray(p._prefilter[:, :p.Nx // 2 + 1]), device=device)
         self.post = torch.as_tensor(np.ascontiguousarray(p._postfilter[:, :p.Nx + 1]), device=device)
         self.rf = torch.as_tensor(p._reconfactor, device=device)
-        self.c1 = torch.zeros((p._nsteps, 2 * p.Ny, p.Nx + 1), dtype=torch.complex64, device=device)
 
     def __call__(self, raw_norm_t):
-        torch, Ny, Nx = self.torch, self.Ny, self.Nx
-        imf = torch.fft.rfft2(raw_norm_t) * self.pre
-        c = self.c1.zero_()
-        c[:, :Ny // 2, :Nx // 2 + 1] = imf[:, :Ny // 2, :Nx // 2 + 1]
-        c[:, 3 * Ny // 2:, :Nx // 2 + 1] = imf[:, Ny // 2:, :Nx // 2 + 1]
-        img2 = (torch.fft.irfft2(c, s=(2 * Ny, 2 * Nx)) * self.rf).sum(0)
-        return torch_normalize(torch.fft.irfft2(torch.fft.rfft2(img2) * self.post, s=(2 * Ny, 2 * Nx)))
+        return wiener_rfftw_torch(raw_norm_t, self.pre, self.rf, self.post)
+
+
+def _percentile_pair_torch(x, q_low, q_high):
+    """np.percentile(x, q) (method 'linear') for two q on a torch tensor of any size, in numpy's arithmetic:
+    virtual index q / 100 * (n - 1) in float64 and numpy's two-sided lerp. torch.quantile is not used because it
+    refuses tensors above 2**24 elements (a 9 x 1366 x 1366 stack)."""
+    import torch
+    f = x.flatten().float()
+    n = f.numel()
+    s = torch.sort(f).values
+    out = []
+    for q in (q_low, q_high):
+        pos = q / 100.0 * (n - 1)
+        i = int(np.floor(pos))
+        j = min(i + 1, n - 1)
+        t = pos - i
+        a, b = s[i].double(), s[j].double()
+        out.append((b - (b - a) * (1 - t)) if t >= 0.5 else (a + (b - a) * t))
+    return out[0].float(), out[1].float()
 
 
 def torch_normalize(x, p_low=0.1, p_high=99.9):
-    """normalize() on a torch tensor (same percentiles, linear interpolation)."""
+    """normalize() on a torch tensor (same percentiles, linear interpolation, any size)."""
     import torch
-    f = x.flatten().float()
-    lo, hi = torch.quantile(f, p_low / 100), torch.quantile(f, p_high / 100)
+    lo, hi = _percentile_pair_torch(x, p_low, p_high)
     hi = torch.where(hi <= lo, lo + 1, hi)
     return ((x - lo) / (hi - lo)).clamp(0, 1)
 

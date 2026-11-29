@@ -1,9 +1,12 @@
 """Reconstruction: raw 9-frame SIM stack -> super-resolved image plus diagnostics."""
+from collections import OrderedDict
+
 import numpy as np
 import torch
 from scipy.ndimage import gaussian_filter
 
-from .physics import TorchWiener, box_down, calibration_report, normalize, torch_normalize, wiener_from_processor, wiener_sim
+from .physics import (TorchWiener, box_down, calibration_report, check_stack, merge_physics, normalize,
+                      torch_normalize, wiener_from_processor, wiener_sim)
 
 D4 = [(k, f) for k in range(4) for f in (False, True)]     # the training evaluator's TTA order
 
@@ -47,13 +50,28 @@ def departure_map(sr, wiener, sigma=3.0):
     least-squares gain and offset, both are low-passed (Gaussian, sigma in output pixels),
     and the absolute difference is returned. A heuristic map for where to look, not an
     error map: denoising and genuine detail also depart from a noisy Wiener image."""
-    a = np.vstack([wiener.ravel(), np.ones(wiener.size)]).T
-    coef, *_ = np.linalg.lstsq(a, sr.ravel(), rcond=None)
-    w = (coef[0] * wiener + coef[1]).astype(np.float32)
+    wv, sv = wiener.astype(np.float64).ravel(), sr.astype(np.float64).ravel()
+    wm, sm = wv.mean(), sv.mean()
+    var = float(((wv - wm) ** 2).sum())
+    gain = float(((wv - wm) * (sv - sm)).sum()) / var if var > 0 else 0.0     # least squares, closed form
+    w = (gain * wiener + (sm - gain * wm)).astype(np.float32)
     return np.abs(gaussian_filter(sr, sigma) - gaussian_filter(w, sigma)).astype(np.float32)
 
 
-_GPU_CALIBRATORS = {}
+_GPU_CALIBRATORS = OrderedDict()   # (device, frame shape, physics) -> GpuCalibrator, least recently used dropped
+_GPU_CALIBRATORS_MAX = 4
+
+
+def _gpu_calibrator(device, shape, gphys):
+    from .gpucal import GpuCalibrator
+    key = (str(device), tuple(shape), tuple(sorted(gphys.items())))
+    if key in _GPU_CALIBRATORS:
+        _GPU_CALIBRATORS.move_to_end(key)
+    else:
+        _GPU_CALIBRATORS[key] = GpuCalibrator(shape, gphys, device=device)
+        while len(_GPU_CALIBRATORS) > _GPU_CALIBRATORS_MAX:
+            _GPU_CALIBRATORS.popitem(last=False)
+    return _GPU_CALIBRATORS[key]
 
 
 def reconstruct(stack, model, meta, tta=8, device="cpu", channels_last=None, physics=None, calibration=None,
@@ -70,27 +88,19 @@ def reconstruct(stack, model, meta, tta=8, device="cpu", channels_last=None, phy
 
     Returns dict(sr, wiener, tta_std, departure, calibration, input) where sr is the
     clipped mean of the TTA predictions, exactly as the published evaluation computes it."""
-    phys = dict(meta["physics"])
-    if physics:
-        phys.update({k: v for k, v in physics.items() if v is not None})
-    nfr = phys["angles"] * phys["phases"]
+    phys = merge_physics(meta["physics"], physics)
     stack = np.asarray(stack, dtype=np.float32)
-    if stack.shape[0] != nfr:
-        raise ValueError(f"expected {nfr} raw frames, got {stack.shape[0]}")
+    check_stack(stack, phys["angles"] * phys["phases"])
     if channels_last is None:
         channels_last = str(device).startswith("cuda")
     use_gpu = calibration is not None and str(device).startswith("cuda") and gpu_wiener in ("auto", True, "on")
     gpu_cal = calibration is None and str(device).startswith("cuda") and gpu_calibration in ("auto", True, "on")
     if gpu_cal:
-        from .gpucal import GpuCalibrator
         gphys = dict(pixel_size_um=phys["pixel_size_um"], na=phys["na"], n_immersion=phys["n"],
                      wavelength_um=phys["wavelength_um"], angles=phys["angles"], phases=phys["phases"])
-        key = (str(device), stack.shape[1:], tuple(sorted(gphys.items())))
-        if key not in _GPU_CALIBRATORS:
-            _GPU_CALIBRATORS[key] = GpuCalibrator(stack.shape[1:], gphys, device=device)
         st = torch.as_tensor(stack, device=device)
         raw_t = torch_normalize(st)
-        g = _GPU_CALIBRATORS[key](raw_t)
+        g = _gpu_calibrator(device, stack.shape[1:], gphys)(raw_t)
         w_t = g.wiener(raw_t)
         xt = torch.cat([raw_t, torch.nn.functional.avg_pool2d(w_t[None, None], 2)[0]], 0)[None]
         wiener = w_t.cpu().numpy()

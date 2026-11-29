@@ -7,6 +7,8 @@ import numpy as np
 def read_any(path):
     """TIFF (.tif/.tiff), MRC (.mrc, needs mrcfile) or NumPy (.npy) -> float32 array."""
     ext = os.path.splitext(path)[1].lower()
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"no such file: {path}")
     if ext in (".tif", ".tiff"):
         import tifffile
         a = tifffile.imread(path)
@@ -49,11 +51,13 @@ def split_acquisitions(a, frames=9, order="angle-major", angles=3, phases=3):
 
 
 def write_tiff(path, arr, pixel_size_um=None):
-    """float32 ImageJ TIFF; with pixel_size_um FIJI shows the image in microns."""
+    """float32 ImageJ TIFF. A (T, H, W) array is a time series (FIJI shows T frames, not Z slices).
+    With pixel_size_um FIJI shows the image in microns."""
     import tifffile
     arr = np.asarray(arr, dtype=np.float32)
+    meta = {"axes": "TYX" if arr.ndim == 3 else "YX"}
     kw = dict(imagej=True)
     if pixel_size_um:
         kw["resolution"] = (1.0 / pixel_size_um, 1.0 / pixel_size_um)
-        kw["metadata"] = {"unit": "um", "axes": "ZYX" if arr.ndim == 3 else "YX"}
-    tifffile.imwrite(path, arr, **kw)
+        meta["unit"] = "um"
+    tifffile.imwrite(path, arr, metadata=meta, **kw)

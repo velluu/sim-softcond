@@ -77,8 +77,15 @@ def tensor_sha256(state_dict):
 
 
 def load_weights(path, device="cpu", verify=True):
-    """Load a sim-softcond weights file. Returns (model in eval mode, metadata dict)."""
-    blob = torch.load(path, map_location="cpu", weights_only=False)
+    """Load a sim-softcond weights file. Returns (model in eval mode, metadata dict).
+    weights_only=True: a weights file is tensors, strings and numbers only, so a .pt file from elsewhere cannot run
+    code when it is opened."""
+    try:
+        blob = torch.load(path, map_location="cpu", weights_only=True)
+    except FileNotFoundError:
+        raise
+    except Exception as e:
+        raise ValueError(f"{path} is not a sim-softcond weights file ({type(e).__name__})") from e
     if not isinstance(blob, dict) or blob.get("format") != WEIGHTS_FORMAT:
         raise ValueError(f"{path} is not a {WEIGHTS_FORMAT} file")
     meta = {k: v for k, v in blob.items() if k != "state_dict"}
