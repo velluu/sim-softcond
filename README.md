@@ -8,24 +8,32 @@ It runs from the command line, from Python or from FIJI. It reads raw TIFF or MR
 
 | item | what it is |
 |---|---|
-| `sim_softcond-0.4.0-py3-none-any.whl` | the Python package and the `sim-softcond` command |
+| `sim_softcond-0.4.1-py3-none-any.whl` | the Python package and the `sim-softcond` command |
 | `weights/` | 12 trained networks (4 structures x 3 variants) and `SHA256SUMS` |
 | `fiji/SIM_SoftCond.ijm` | FIJI macro: reconstruct the open stack or a file |
 | `fiji/SIM_SoftCond_Calibrate.ijm` | FIJI macro: adapt the weights to your microscope |
+| `tests/` | the test suite (see Tests) |
+| `SHA256SUMS.release` | checksums of every file in this folder |
 
 ## Requirements
 
 - Python 3.10 or newer, PyTorch 2.4 or newer, NumPy 2. Tested on Linux with Python 3.10 (CPU) and 3.12 (CPU, RTX 4060 laptop, H100). Windows and macOS are not tested yet.
 - An NVIDIA GPU is optional. With one, a 512 x 512 acquisition takes about 35 ms on an H100 and 68 ms on a laptop RTX 4060 (0.49M network, one pass). On a laptop CPU it takes about 1.2 s (2.5 s with 8 passes).
-- Raw data: 2D-SIM with 3 angles x 3 phases, frames of at least 64 x 64 px.
+- Raw data: 2D-SIM with 3 angles x 3 phases, full camera frames (see Crops below).
 
 ## Install
+
+0. Open a terminal in this folder (`cd sim-softcond-0.4.1`) and check that the download is complete:
+
+   ```bash
+   sha256sum -c SHA256SUMS.release        # every line ends in OK
+   ```
 
 1. Install PyTorch for your machine first, using the command pytorch.org gives for your system and CUDA version. On a machine without an NVIDIA GPU any recent PyTorch works.
 2. Install the package (add `[mrc]` to read `.mrc` files):
 
    ```bash
-   pip install "sim_softcond-0.4.0-py3-none-any.whl[mrc]"
+   pip install "sim_softcond-0.4.1-py3-none-any.whl[mrc]"
    ```
 
 3. Check the install. It simulates an acquisition, needs no data and prints `SELFTEST PASS`:
@@ -63,7 +71,14 @@ If a GPU run stops with a cuDNN or CUDA error, the PyTorch build does not match 
    ```
 
 3. Open `cell1_sr.tif` in FIJI. The pixel size is set, so scale bars work.
-4. Read `cell1_warnings.txt`. Warnings about low modulation or carriers that differ across angles mean the Wiener calibration is unreliable for that acquisition.
+4. Read `cell1_warnings.txt`. Warnings about low modulation, pattern angles that are not evenly spaced or carriers that differ across angles mean the Wiener calibration is unreliable for that acquisition. Acquisitions are numbered from 1, as FIJI numbers the frames of `cell1_sr.tif`.
+
+### Crops
+
+The Wiener step finds the illumination pattern from the frames themselves, and it needs the full field to do so. On BioTISR test data (CCPs, 512 x 512 px frames) it found the pattern on every full frame with enough signal, but on crops of 64 to 384 px of those same frames in only 4 of 48 tries: it locked onto the sample's own structure instead. The tool warns when this happens (pattern angles not evenly spaced: in that test it flagged all 122 wrong calibrations and none of the 8 right ones). So:
+
+- reconstruct the full frame and crop the result, or
+- if your camera records a small region, calibrate once on a bright acquisition of that region (`--save-calibration`) and reuse it (`--load-calibration`, same frame size).
 
 ## Command line
 
@@ -80,11 +95,11 @@ Main `recon` options:
 |---|---|
 | `--tta 1-8` | flip and rotation averages, 8 by default, 1 is fastest |
 | `--order phase-major` | for stacks recorded as all angles at phase 1, then phase 2, ... |
-| `--pixel-size`, `--na`, `--wavelength` | your optics for the Wiener step (um, NA, um). The network still expects about 62 nm raw pixels |
-| `--reuse-calibration` | time-lapse: calibrate once on the brightest acquisition (`--calibrate-on`) and reuse it |
-| `--save-calibration CAL.json`, `--load-calibration CAL.json` | keep a calibration and reuse it in later runs |
+| `--pixel-size`, `--na`, `--wavelength` | your optics for the Wiener step: raw pixel at the sample in um (for example 0.065), NA, emission wavelength in um (for example 0.525). The network still expects about 62 nm raw pixels |
+| `--reuse-calibration` | time-lapse: calibrate once and reuse it, on the brightest acquisition or on `--calibrate-on N` (numbered from 1) |
+| `--save-calibration CAL.json`, `--load-calibration CAL.json` | keep a calibration and reuse it in later runs on frames of the same size |
 | `--device cpu` | force the CPU |
-| `--no-diagnostics` | write only the reconstruction |
+| `--no-diagnostics` | skip the three diagnostic maps (the reconstruction, `_calibration.json` and `_warnings.txt` are still written) |
 | `--debug` | show the full Python traceback on an error |
 
 Time-lapse: with `--reuse-calibration` the calibration comes from the brightest acquisition and is applied to every acquisition. On a stable pattern this is faster and, at low signal, better than calibrating each dim acquisition on its own frames.
@@ -95,12 +110,14 @@ The weights were trained on BioSR (one microscope). On another microscope, calib
 
 1. Image 2 to 10 fixed fields twice: at your working signal (raw 9-frame stacks) and at high signal, reconstructed with your usual SIM software (the reference).
 2. Put them in one folder as `<field>_ref.tif` (reference, twice the raw size in each direction) and `<field>_raw*.tif` (one or more raw stacks of that field).
-3. Run
+3. Run (start from the `-b16` weights of your structure: the numbers below were measured that way, the `-b16-robust` weights were not tested as a starting point)
 
    ```bash
    sim-softcond calibrate my_pairs/ --weights CCPs-b16 -o ccps-mymicroscope.pt --pixel-size 0.0612
    sim-softcond recon cell01.tif --weights ccps-mymicroscope.pt
    ```
+
+4. `calibrate` prints how well the network fits your reference fields before and after (lower is better) and warns if it did not improve. That is the fit to the training fields, not a test: check the new weights on a field that is not in the pairs folder before using them.
 
 Use at least 2 fields: on a second microscope (BioTISR) 2 fields gave +0.54 to +0.83 dB, while a single field lost 0.98 dB in one of three tries. The network also learns the reference's background and texture, so a reference with reconstruction artefacts passes them on.
 
@@ -120,33 +137,37 @@ ImageJ-linux64 --headless --console --run SIM_SoftCond.ijm \
 ## Python
 
 ```python
+import torch
 from simsoftcond import calibrate_series, load_weights, read_any, reconstruct, split_acquisitions
 
-model, meta = load_weights("weights/biosr-F-actin-unet-w2-b16-robust.pt", device="cuda")
-acqs = split_acquisitions(read_any("timelapse.tif"))            # (T, 9, H, W)
+dev = "cuda" if torch.cuda.is_available() else "cpu"
+model, meta = load_weights("weights/biosr-F-actin-unet-w2-b16-robust.pt", device=dev)
+acqs = split_acquisitions(read_any("timelapse.tif"))            # (T, 9, H, W), acqs[0] is acquisition 1
 
-one = reconstruct(acqs[0], model, meta, tta=8, device="cuda")   # sr, wiener, tta_std, departure, calibration
+one = reconstruct(acqs[0], model, meta, tta=8, device=dev)      # sr, wiener, tta_std, departure, calibration
 
-proc, state, k = calibrate_series(acqs, meta["physics"])        # time-lapse: calibrate once on the brightest
-frames = [reconstruct(a, model, meta, tta=1, device="cuda", calibration=proc, diagnostics=False)["sr"] for a in acqs]
+proc, state, k = calibrate_series(acqs, meta["physics"])        # time-lapse: calibrate once on the brightest, acqs[k]
+frames = [reconstruct(a, model, meta, tta=1, device=dev, calibration=proc, diagnostics=False)["sr"] for a in acqs]
 ```
 
 ## Outputs
 
 | file | what it is |
 |---|---|
-| `_sr.tif` | reconstruction, twice the raw sampling, values 0 to 1. A time-lapse is saved as T frames |
+| `_sr.tif` | reconstruction, twice the raw sampling, values 0 to 1. A time-lapse is saved as T frames. Each acquisition is scaled to 0 to 1 on its own (as in training), so intensities are not comparable across a time-lapse: use the raw frames for photometry |
 | `_wiener.tif` | the Wiener SIM image the network is conditioned on |
 | `_tta_std.tif` | spread of the flip and rotation predictions. High where the network is unstable |
 | `_departure.tif` | smoothed difference between the reconstruction and the gain-matched Wiener image. It marks where to look (added or removed structure, but also removed noise), not where the output is wrong |
-| `_calibration.json` | per angle: carrier frequency, pattern period, phases, modulation (for each acquisition, or once when a calibration is reused), skipped acquisitions, timing and settings |
-| `_warnings.txt` | calibration warnings and skipped acquisitions, empty when there are none |
+| `_calibration.json` | per angle: direction, carrier frequency, pattern period, the phase of each of its 3 frames, modulation (for each acquisition, or once when a calibration is reused), skipped acquisitions (numbered from 1), timing and settings |
+| `_warnings.txt` | every warning of the run (calibration, skipped acquisitions, optics that differ from the training data), empty when there are none |
 
 ## Tests
 
+From this folder, after the install:
+
 ```bash
 pip install pytest
-pytest tests        # 76 tests, the 7 GPU tests are skipped without CUDA
+pytest tests        # 96 tests, the 7 GPU tests are skipped without CUDA
 ```
 
 ## Licence

@@ -92,13 +92,13 @@ if (File.exists(prefix + "_error.txt"))
 if (!File.exists(prefix + "_sr.tif"))
     exit("sim-softcond did not produce an output. Its message:\n" + msg);
 
-// calibration warnings (low modulation, carrier spread across angles), one per line
+// warnings (low modulation, uneven pattern angles, carrier spread across angles, optics), one per line
 warn = "";
 if (File.exists(prefix + "_warnings.txt")) warn = String.trim(File.openAsString(prefix + "_warnings.txt"));
 if (warn != "") {
     print("SIM_SoftCond: CALIBRATION WARNINGS\n" + warn);
     if (getInfo("java.awt.headless") != "true")
-        showMessage("sim-softcond calibration warnings", warn + "\n \nThe Wiener channel may be unreliable: check the frame order, pixel size, NA and wavelength.");
+        showMessage("sim-softcond calibration warnings", warn + "\n \nThe Wiener channel may be unreliable: check the frame order, pixel size, NA and wavelength. For a crop, reconstruct the full frame and crop the result.");
 } else print("SIM_SoftCond: calibration warnings: none");
 
 open(prefix + "_sr.tif");

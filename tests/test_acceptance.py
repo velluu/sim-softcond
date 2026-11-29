@@ -1,0 +1,251 @@
+"""v0.4.1: regressions for the faults the 2026-11-29 acceptance test (a microscopist following the README) found."""
+import json
+import os
+
+import numpy as np
+import pytest
+import tifffile
+import torch
+
+from simsoftcond import cli
+from simsoftcond import physics as P
+from simsoftcond.adapt import save_weights
+from simsoftcond.infer import reconstruct
+from simsoftcond.model import UNetSR, WEIGHTS_FORMAT, tensor_sha256
+from simsoftcond.simulate import make_object, simulate_sim
+
+
+def _meta(model, base=16):
+    return dict(format=WEIGHTS_FORMAT, name="t", structure="none", arch="unet", in_ch=10, base=base, scale=2,
+                tensor_sha256=tensor_sha256(model.state_dict()),
+                physics=dict(pixel_size_um=P.RAW_PX_UM, na=P.TRAIN_NA, n=P.TRAIN_N, wavelength_um=P.TRAIN_LAM_UM,
+                             angles=3, phases=3))
+
+
+def _weights(tmp_path, name="w.pt"):
+    torch.manual_seed(0)
+    m = UNetSR(in_ch=10, base=16, scale=2).eval()
+    f = str(tmp_path / name)
+    torch.save(dict(_meta(m), state_dict=m.state_dict()), f)
+    return f
+
+
+def _raw(tmp_path, n=2, size=256):
+    acqs = [np.asarray(simulate_sim(make_object(size, seed=40 + s), seed=40 + s)[0], np.float32) for s in range(n)]
+    f = str(tmp_path / "raw.tif")
+    tifffile.imwrite(f, np.concatenate(acqs, 0))
+    return f
+
+
+def _pairs(tmp_path, base):
+    d = tmp_path / "pairs"
+    d.mkdir()
+    for s in (3, 4):
+        obj = make_object(128, seed=s)
+        raw, _ = simulate_sim(obj, seed=s)
+        tifffile.imwrite(d / f"f{s}_raw.tif", raw)
+        tifffile.imwrite(d / f"f{s}_ref.tif", obj.astype(np.float32))
+    return str(d)
+
+
+def _one_line(err):
+    lines = [x for x in err.strip().splitlines() if x.strip()]
+    return len(lines) == 1 and lines[0].startswith("sim-softcond: error:") and "Traceback" not in err
+
+
+# 1. a calibration that found the sample instead of the pattern is reported
+
+def test_unevenly_spaced_pattern_angles_are_reported():
+    # angles and carriers measured on a 256 px crop of BioTISR CCPs Cell_006 (wrong, and silent in v0.4.0) and on
+    # the full 512 px frame of the same acquisition (right)
+    def rep(angles, carriers):
+        return dict(angles=[dict(angle_deg=a, carrier_cyc_per_um=f, modulation=0.3) for a, f in zip(angles, carriers)])
+    bad = P.calibration_warnings(rep([137.5, 19.8, 60.9], [3.89, 4.49, 4.2]))
+    assert any("not evenly spaced" in w for w in bad)
+    assert P.calibration_warnings(rep([-10.9, -70.7, -130.6], [5.71, 5.72, 5.73])) == []
+    assert P.angle_spacing_error([-10.9, -70.7, -130.6]) < 0.5
+    assert P.angle_spacing_error([137.5, 19.8, 60.9]) > 10
+
+
+def test_carrier_spread_above_five_percent_is_reported():
+    rep = dict(angles=[dict(angle_deg=a, carrier_cyc_per_um=f, modulation=0.3)
+                       for a, f in zip([0, 60, 120], [5.0, 5.1, 5.4])])
+    assert any("differ by more than 5 %" in w for w in P.calibration_warnings(rep))
+
+
+def test_a_good_simulated_calibration_has_no_warning():
+    torch.manual_seed(0)
+    m = UNetSR(in_ch=10, base=16, scale=2).eval()
+    raw, _ = simulate_sim(make_object(256, seed=1), seed=1)
+    r = reconstruct(raw, m, _meta(m), tta=1, device="cpu", diagnostics=False)
+    assert r["calibration"]["warnings"] == []
+
+
+def test_report_lists_each_angles_own_phases():
+    torch.manual_seed(0)
+    m = UNetSR(in_ch=10, base=16, scale=2).eval()
+    raw, _ = simulate_sim(make_object(256, seed=1), seed=1)
+    r = reconstruct(raw, m, _meta(m), tta=1, device="cpu", diagnostics=False)
+    for row in r["calibration"]["angles"]:
+        assert len(row["phases_deg"]) == 3
+        steps = np.diff(np.unwrap(np.radians(row["phases_deg"])))
+        assert np.allclose(np.abs(np.degrees(steps)), 120, atol=10)        # the simulated 120 deg phase steps
+
+
+def test_a_loaded_calibration_is_judged_with_the_current_checks(tmp_path):
+    w, f, cal = _weights(tmp_path), _raw(tmp_path), str(tmp_path / "cal.json")
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "a"), "--tta", "1", "--device", "cpu",
+                     "--save-calibration", cal]) == 0
+    s = json.load(open(cal))
+    for row, a in zip(s["report"]["angles"], (137.5, 19.8, 60.9)):
+        row["angle_deg"] = a                       # as a file saved with wrong angles and no warning would hold
+    s["report"]["warnings"] = []
+    json.dump(s, open(cal, "w"))
+    o = str(tmp_path / "b")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--load-calibration", cal]) == 0
+    assert "not evenly spaced" in open(o + "_warnings.txt").read()
+
+
+# 2. calibrate never overwrites the weights it starts from
+
+def test_calibrate_refuses_to_overwrite_its_weights(tmp_path, capsys, monkeypatch):
+    import simsoftcond.adapt
+    monkeypatch.setattr(simsoftcond.adapt, "finetune", lambda *a, **k: pytest.fail("trained before the check"))
+    w = _weights(tmp_path)
+    before = open(w, "rb").read()
+    d = _pairs(tmp_path, w)
+    assert cli.main(["calibrate", d, "-w", w, "-o", w, "--steps", "2", "--device", "cpu"]) == 2
+    assert _one_line(capsys.readouterr().err) and open(w, "rb").read() == before
+
+
+def test_calibrate_refuses_a_shipped_weights_name(tmp_path, capsys, monkeypatch):
+    import simsoftcond.adapt
+    monkeypatch.setattr(simsoftcond.adapt, "finetune", lambda *a, **k: pytest.fail("trained before the check"))
+    w = _weights(tmp_path)
+    shipped = _weights(tmp_path, "biosr-CCPs-unet-w2-b16.pt")
+    before = open(shipped, "rb").read()
+    d = _pairs(tmp_path, w)
+    assert cli.main(["calibrate", d, "-w", w, "-o", shipped, "--steps", "2", "--device", "cpu"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "shipped weights" in err and open(shipped, "rb").read() == before
+
+
+def test_calibrate_checks_the_output_folder_before_training(tmp_path, capsys, monkeypatch):
+    import simsoftcond.adapt
+    monkeypatch.setattr(simsoftcond.adapt, "finetune", lambda *a, **k: pytest.fail("trained before the check"))
+    w = _weights(tmp_path)
+    d = _pairs(tmp_path, w)
+    assert cli.main(["calibrate", d, "-w", w, "-o", str(tmp_path / "nodir" / "x.pt"), "--device", "cpu"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "does not exist" in err and "nodir" in err
+
+
+def test_calibrate_reports_the_fit_and_warns_when_it_did_not_improve(tmp_path, capsys):
+    w = _weights(tmp_path)
+    d = _pairs(tmp_path, w)
+    out = str(tmp_path / "mine.pt")
+    assert cli.main(["calibrate", d, "-w", w, "-o", out, "--steps", "2", "--lr", "0", "--device", "cpu"]) == 0
+    cap = capsys.readouterr()
+    assert "fit to your fields" in cap.out and "no better than" in cap.out        # FIJI shows stdout only
+    meta = torch.load(out, map_location="cpu", weights_only=True)
+    c = meta["calibration"]
+    assert c["fit_loss_after"] == pytest.approx(c["fit_loss_before"])
+
+
+# 4, 5, 8, 15: mistakes give one line, early
+
+@pytest.mark.parametrize("opt,value,hint", [("--pixel-size", "65", "0.065"), ("--wavelength", "525", "0.525"),
+                                            ("--na", "14", "NA")])
+def test_unit_slips_are_one_line_with_the_fix(tmp_path, capsys, opt, value, hint):
+    w, f = _weights(tmp_path), _raw(tmp_path, n=1, size=128)
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--device", "cpu", opt, value]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and hint in err and "RuntimeWarning" not in err
+    assert not os.path.exists(str(tmp_path / "o_sr.partial.tif"))
+
+
+def test_unit_slip_in_calibrate_stops_before_training(tmp_path, capsys, monkeypatch):
+    import simsoftcond.adapt
+    monkeypatch.setattr(simsoftcond.adapt, "finetune", lambda *a, **k: pytest.fail("trained before the check"))
+    w = _weights(tmp_path)
+    d = _pairs(tmp_path, w)
+    assert cli.main(["calibrate", d, "-w", w, "-o", str(tmp_path / "x.pt"), "--pixel-size", "61.2"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "Did you mean 0.0612?" in err
+
+
+def test_the_vendored_calibration_raises_no_numpy_warnings():
+    """In v0.4.0 a stack it could not calibrate printed 12 to 17 RuntimeWarning lines from the vendored code."""
+    import warnings
+    raw, _ = simulate_sim(make_object(256, seed=1), seed=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        try:
+            P.calibrated_processor(P.normalize(raw).astype(np.float32), pixel_size_um=65.0)
+        except np.linalg.LinAlgError:
+            pass                                   # failing is fine, warning is not
+
+
+def test_recon_into_a_missing_folder_names_the_folder(tmp_path, capsys):
+    w, f = _weights(tmp_path), _raw(tmp_path, n=1, size=128)
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "nosuchdir" / "cell1"), "--device", "cpu"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "nosuchdir" in err and "does not exist" in err and ".partial" not in err
+
+
+def test_a_binary_file_as_calibration_is_one_line(tmp_path, capsys):
+    w, f = _weights(tmp_path), _raw(tmp_path, n=1, size=128)
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--device", "cpu", "--load-calibration", f]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "not a sim-softcond calibration file" in err and "codec" not in err
+
+
+def test_an_option_typo_is_one_line(tmp_path, capsys):
+    w, f = _weights(tmp_path), _raw(tmp_path, n=1, size=128)
+    with pytest.raises(SystemExit) as e:
+        cli.main(["recon", f, "-w", w, "--tta", "9"])
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and _one_line(err) and "--help" in err
+    with pytest.raises(SystemExit):
+        cli.main(["recon", f, "-w", w, "--no-such-option"])
+    assert _one_line(capsys.readouterr().err)
+
+
+def test_folders_given_as_input_or_weights_are_named_as_folders(tmp_path, capsys):
+    w, f = _weights(tmp_path), _raw(tmp_path, n=1, size=128)
+    d = tmp_path / "adir"
+    d.mkdir()
+    assert cli.main(["recon", str(d), "-w", w, "-o", str(tmp_path / "o"), "--device", "cpu"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "is a folder" in err and "no such file" not in err
+    assert cli.main(["recon", f, "-w", str(d), "-o", str(tmp_path / "o"), "--device", "cpu"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "is a folder" in err and "Errno" not in err
+
+
+# 6, 7: acquisitions numbered from 1, every warning in the warnings file
+
+def test_calibrate_on_counts_from_one(tmp_path, capsys):
+    w, f = _weights(tmp_path), _raw(tmp_path, n=2, size=128)
+    o = str(tmp_path / "o")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration",
+                     "--calibrate-on", "1"]) == 0
+    assert "acquisition 1," in json.load(open(o + "_calibration.json"))["calibration_mode"]
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--device", "cpu", "--reuse-calibration",
+                     "--calibrate-on", "3"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "numbered 1 to 2" in err
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--device", "cpu", "--reuse-calibration",
+                     "--calibrate-on", "0"]) == 2
+
+
+def test_every_warning_reaches_the_warnings_file(tmp_path):
+    w, f, cal = _weights(tmp_path), _raw(tmp_path, n=1, size=128), str(tmp_path / "cal.json")
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "a"), "--tta", "1", "--device", "cpu",
+                     "--save-calibration", cal]) == 0
+    o = str(tmp_path / "b")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--pixel-size", "0.08",
+                     "--load-calibration", cal]) == 0
+    text = open(o + "_warnings.txt").read()
+    assert "pixel size 0.08 um differs" in text and "was made with pixel_size_um" in text
+    assert json.load(open(o + "_calibration.json"))["warnings"] == text.strip().splitlines()

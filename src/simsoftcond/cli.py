@@ -9,6 +9,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import time
 
@@ -32,11 +33,36 @@ class UserError(Exception):
     """A problem with the input or the options: printed as one line, no traceback."""
 
 
-def _index(s):
+def _acquisition_index(s, n):
+    """--calibrate-on N (acquisitions numbered from 1, as FIJI numbers frames) -> the 0-based index."""
     try:
-        return int(s)
+        k = int(s)
     except ValueError:
-        raise UserError(f"--calibrate-on takes 'brightest' or an acquisition index, got {s!r}") from None
+        raise UserError(f"--calibrate-on takes 'brightest' or an acquisition number (1 to {n}), got {s!r}") from None
+    if not 1 <= k <= n:
+        raise UserError(f"--calibrate-on {k}: the series has {n} acquisition(s), numbered 1 to {n}")
+    return k - 1
+
+
+SHIPPED_WEIGHTS = re.compile(r"biosr-(CCPs|Microtubules|F-actin|ER)-unet-w2(-b16)?(-robust)?\.pt")
+
+
+def _check_folder(path, what):
+    """The folder a result goes to must exist: checked before any work, so a long run never fails at the end."""
+    d = os.path.dirname(os.path.abspath(path))
+    if not os.path.isdir(d):
+        state = "is a file, not a folder" if os.path.exists(d) else "does not exist"
+        raise UserError(f"the folder for {what} {state}: {os.path.dirname(path) or d} (create it or choose "
+                        "another path)")
+
+
+def _read_calibration(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise UserError(f"{path} is not a sim-softcond calibration file (not JSON text: give the .json file "
+                        "--save-calibration wrote)") from None
 
 
 def _weight_names(w):
@@ -53,6 +79,9 @@ def _weight_names(w):
 
 def _resolve_weights(w):
     """A path, or a short name looked up in $SIMSOFTCOND_WEIGHTS (e.g. 'CCPs', 'CCPs-b16', 'CCPs-b16-robust')."""
+    if os.path.isdir(w):
+        raise UserError(f"{w} is a folder: give a weights file (.pt), or set SIMSOFTCOND_WEIGHTS to that folder "
+                        "and give a short name such as CCPs-b16-robust")
     if os.path.exists(w):
         return w
     root = os.environ.get("SIMSOFTCOND_WEIGHTS", "")
@@ -70,11 +99,17 @@ def cmd_recon(a):
     from .model import load_weights
     from .physics import calibrate_series, check_frame_shape, merge_physics, processor_from_state
     dev = _device(a.device)
+    out = a.output or os.path.splitext(a.input)[0] + "_softcond"
+    _check_folder(out, "the results (-o)")
+    for opt, path in (("--save-calibration", a.save_calibration), ("--error-file", a.error_file)):
+        if path:
+            _check_folder(path, opt)
     model, meta = load_weights(_resolve_weights(a.weights), device=dev)
+    override = dict(pixel_size_um=a.pixel_size, wavelength_um=a.wavelength, na=a.na)
+    merge_physics(meta["physics"], override)                       # a unit slip stops here, before any work
     phys = meta["physics"]
     acqs = split_acquisitions(read_any(a.input), frames=phys["angles"] * phys["phases"], order=a.order,
                               angles=phys["angles"], phases=phys["phases"])
-    out = a.output or os.path.splitext(a.input)[0] + "_softcond"
     keys = ("sr",) if a.no_diagnostics else IMAGE_RESULTS
     final = {k: f"{out}_{k}.tif" for k in keys}
     final.update(calibration=f"{out}_calibration.json", warnings=f"{out}_warnings.txt")
@@ -95,32 +130,34 @@ def cmd_recon(a):
             if path and _same_file(path, w):
                 raise UserError(f"{w} would overwrite or delete the {name} file {path}: choose another -o "
                                 f"or {name}")
-    override = dict(pixel_size_um=a.pixel_size, wavelength_um=a.wavelength, na=a.na)
+    warns = []                                     # every warning goes to the console and to <out>_warnings.txt
+
+    def warn(msg):
+        warns.append(msg)
+        print(f"WARNING {msg}", file=sys.stderr)
     if a.pixel_size and abs(a.pixel_size - phys["pixel_size_um"]) / phys["pixel_size_um"] > 0.05:
-        print(f"WARNING: pixel size {a.pixel_size} um differs from the training data "
-              f"({phys['pixel_size_um']} um): the network sees a different sampling than it learned",
-              file=sys.stderr)
+        warn(f"pixel size {a.pixel_size} um differs from the training data ({phys['pixel_size_um']} um): the "
+             "network sees a different sampling than it learned")
     phys = merge_physics(phys, override)
     px = phys["pixel_size_um"]
     proc, cal_mode = None, "every acquisition calibrated on its own frames"
     check_frame_shape(acqs.shape[1:], phys["angles"] * phys["phases"])
     if a.load_calibration:
-        with open(a.load_calibration) as fh:
-            state = json.load(fh)
+        state = _read_calibration(a.load_calibration)
         proc = processor_from_state(state, acqs, phys)            # checks the file, needs one usable acquisition
         for k in ("pixel_size_um", "na", "wavelength_um"):
             if abs(float(state["physics"][k]) - phys[k]) > 1e-6 * max(1.0, abs(phys[k])):
-                print(f"WARNING: calibration {a.load_calibration} was made with {k} {state['physics'][k]}, "
-                      f"this run uses {phys[k]}", file=sys.stderr)
+                warn(f"calibration {a.load_calibration} was made with {k} {state['physics'][k]}, this run uses "
+                     f"{phys[k]}")
         cal_mode = f"loaded from {a.load_calibration} ({state.get('source', '')})"
     elif a.reuse_calibration or a.save_calibration:
-        on = a.calibrate_on if a.calibrate_on == "brightest" else _index(a.calibrate_on)
+        on = a.calibrate_on if a.calibrate_on == "brightest" else _acquisition_index(a.calibrate_on, len(acqs))
         proc, state, k = calibrate_series(acqs, phys, on=on, source=os.path.basename(a.input))
         if a.save_calibration:
             with open(a.save_calibration, "w") as fh:
                 json.dump(state, fh, indent=1)
-            print(f"wrote calibration {a.save_calibration} (from acquisition {k})")
-        cal_mode = f"calibrated once on acquisition {k}, reused for all {len(acqs)}"
+            print(f"wrote calibration {a.save_calibration} (from acquisition {k + 1})")
+        cal_mode = f"calibrated once on acquisition {k + 1}, reused for all {len(acqs)}"
         if not a.reuse_calibration:
             proc, cal_mode = None, "every acquisition calibrated on its own frames"
     if proc is None and str(dev).startswith("cuda") and a.gpu_calibration in ("auto", "on"):
@@ -141,7 +178,7 @@ def cmd_recon(a):
                                 "another -o") from e
             raise UserError(f"cannot write results with the output prefix {out!r} ({e.strerror})") from e
     files = {k: open_tiff_series(part[k], n_acq, (2 * h, 2 * w), px / 2) for k in keys}
-    calibs, shared, warns, times, skipped, first_skip, done = [None] * n_acq, None, [], [], [], None, 0
+    calibs, shared, times, skipped, first_skip, done = [None] * n_acq, None, [], [], None, 0
     t0 = time.time()
     ok = False
     try:
@@ -154,11 +191,9 @@ def cmd_recon(a):
             except ValueError as e:                        # blank, NaN, uncalibratable or a non-finite Wiener image
                 if n_acq == 1:
                     raise UserError(str(e)) from e
-                skipped.append(i)
+                skipped.append(i + 1)
                 first_skip = first_skip or str(e)
-                msg = f"acquisition {i}: skipped, written as a zero frame ({e})"
-                warns.append(msg)
-                print(f"WARNING {msg}", file=sys.stderr)
+                warn(f"acquisition {i + 1}: skipped, written as a zero frame ({e})")
                 continue
             times.append(time.time() - t1)
             for k in keys:
@@ -173,9 +208,7 @@ def cmd_recon(a):
                 shared = r["calibration"]
             if proc is None or done == 1:          # a reused calibration warns once
                 for wn in r["calibration"]["warnings"]:
-                    msg = f"acquisition {i}: {wn}" if proc is None else f"calibration ({cal_mode}): {wn}"
-                    warns.append(msg)
-                    print(f"WARNING {msg}", file=sys.stderr)
+                    warn(f"acquisition {i + 1}: {wn}" if proc is None else f"calibration ({cal_mode}): {wn}")
         if done == 0:
             raise UserError(f"every acquisition was skipped, the first because: {first_skip}")
         steady = times[1:] if len(times) > 1 else times
@@ -185,7 +218,7 @@ def cmd_recon(a):
                            ms_per_acquisition=dict(first=1000 * times[0],
                                                    median_after_first=1000 * float(np.median(steady))),
                            # one record per acquisition (null if skipped), or the one shared record when a
-                           # calibration is reused (the v0.3 layout)
+                           # calibration is reused (the v0.3 layout). Acquisitions are numbered from 1
                            shared_calibration=proc is not None,
                            acquisitions=calibs if proc is None else [shared]), fh, indent=1)
         with open(part["warnings"], "w") as fh:
@@ -259,17 +292,27 @@ def cmd_calibrate(a):
     """Fine-tune on a folder of pairs: <field>_ref.tif (high-SNR reference reconstruction, 2H x 2W) and one
     or more <field>_raw*.tif (raw stacks of the same field at working signal, 9 frames or T x 9)."""
     import glob
-    from .adapt import calibrated_meta, finetune, prepare_pair, save_weights
+    from .adapt import calibrated_meta, finetune, fit_loss, prepare_pair, save_weights
     from .io import read_any, split_acquisitions
     from .model import load_weights
+    from .physics import merge_physics
     dev = _device(a.device)
-    model, meta = load_weights(_resolve_weights(a.weights), device="cpu")
-    phys = dict(meta["physics"])
-    override = dict(pixel_size_um=a.pixel_size, wavelength_um=a.wavelength, na=a.na)
     if a.steps < 1:
         raise UserError(f"--steps must be at least 1, got {a.steps}")
     if not os.path.isdir(a.pairs):
         raise UserError(f"no such folder: {a.pairs}")
+    _check_folder(a.output, "the new weights (-o)")
+    wpath = _resolve_weights(a.weights)
+    tmp = a.output + ".partial"
+    for path in (a.output, tmp):
+        if _same_file(path, wpath):
+            raise UserError(f"-o {a.output} would overwrite the --weights file {wpath}: choose another name")
+        if os.path.exists(path) and SHIPPED_WEIGHTS.fullmatch(os.path.basename(path)):
+            raise UserError(f"-o {a.output} would overwrite the shipped weights file {path}: choose another name")
+    model, meta = load_weights(wpath, device="cpu")
+    phys = dict(meta["physics"])
+    override = dict(pixel_size_um=a.pixel_size, wavelength_um=a.wavelength, na=a.na)
+    merge_physics(phys, override)                                  # a unit slip stops here, before any work
     pd = glob.escape(a.pairs)
     refs = sorted(glob.glob(os.path.join(pd, "*_ref.tif")) + glob.glob(os.path.join(pd, "*_ref.tiff")))
     if not refs:
@@ -282,6 +325,10 @@ def cmd_calibrate(a):
         if not raws:
             print(f"WARNING: {field}: reference without raw stacks, skipped", file=sys.stderr)
             continue
+        for f in [rp] + raws:
+            for path in (a.output, tmp):
+                if _same_file(path, f):
+                    raise UserError(f"-o {a.output} would overwrite the input {f}: choose another name")
         ref = read_any(rp)
         fields += 1
         for f in raws:
@@ -292,12 +339,13 @@ def cmd_calibrate(a):
         raise UserError(f"no <field>_raw*.tif next to any reference in {a.pairs}")
     print(f"{fields} field(s), {len(pairs)} raw stack(s), fine-tuning {a.steps} steps on {dev}")
     t0 = time.time()
+    fit0 = fit_loss(model, pairs, device=dev)
     net, hist, _ = finetune(model, pairs, steps=a.steps, lr=a.lr, device=dev, seed=a.seed,
                             log=(lambda s: print(s)) if a.verbose else None)
+    fit1 = fit_loss(net, pairs, device=dev)
     name = a.name or f"{meta['name']}-cal-{os.path.basename(os.path.normpath(a.pairs))}"
     m2 = calibrated_meta(meta, net, name, fields, len(pairs), physics=override, steps=a.steps, lr=a.lr, seed=a.seed,
-                         loss_first=hist[0][1], loss_last=hist[-1][1])
-    tmp = a.output + ".partial"
+                         loss_first=hist[0][1], loss_last=hist[-1][1], fit_loss_before=fit0, fit_loss_after=fit1)
     try:
         save_weights(tmp, net, m2)
         load_weights(tmp)                      # verifies the saved file and its tensor hash
@@ -305,7 +353,14 @@ def cmd_calibrate(a):
         _remove(tmp)                           # never leave an unverified weights file behind
         raise
     os.replace(tmp, a.output)                  # only a verified file gets the requested name
-    print(f"loss {hist[0][1]:.5f} -> {hist[-1][1]:.5f}, {time.time() - t0:.0f} s, wrote {a.output} ({name})")
+    print(f"fit to your fields (the training loss on fixed centre crops, lower is better): {fit0:.5f} with "
+          f"{meta['name']}, {fit1:.5f} after {a.steps} steps, {time.time() - t0:.0f} s, wrote {a.output} ({name})")
+    if fit1 >= fit0:
+        # stdout, not stderr: the FIJI macro shows calibrate's stdout (exec returns stdout only)
+        print(f"WARNING the new weights fit your fields no better than {meta['name']}: use more steps or more "
+              "fields, or keep the original weights")
+    print("This is the fit to the fields the weights were trained on, not a test. Check the new weights on a "
+          "field that is not in the pairs folder.")
 
 
 def cmd_info(a):
@@ -367,8 +422,9 @@ class _Parser(argparse.ArgumentParser):
     error_file = None
 
     def error(self, message):
-        _write_error_file(_Parser.error_file, f"sim-softcond: error: {message}")
-        super().error(message)
+        msg = f"sim-softcond: error: {message} (see: {self.prog} --help)"
+        _write_error_file(_Parser.error_file, msg)
+        self.exit(2, msg + "\n")
 
 
 def main(argv=None):
@@ -397,12 +453,13 @@ def main(argv=None):
     r.add_argument("--pixel-size", type=float, help="raw camera pixel at the sample, um (default: training value)")
     r.add_argument("--wavelength", type=float, help="Wiener calibration wavelength, um (default: training value)")
     r.add_argument("--na", type=float, help="objective NA for the Wiener step (default: training value)")
-    r.add_argument("--no-diagnostics", action="store_true", help="write only the reconstruction")
+    r.add_argument("--no-diagnostics", action="store_true",
+                   help="skip the three diagnostic maps (the reconstruction, calibration report and warnings are written)")
     r.add_argument("--reuse-calibration", action="store_true",
                    help="time-lapse: calibrate the Wiener step once (on --calibrate-on) and reuse it for every acquisition")
     r.add_argument("--calibrate-on", default="brightest",
                    help="acquisition the calibration is taken from: 'brightest' (default, highest signal above background) "
-                        "or an index. Measured on BioTISR: a calibration from the brightest acquisition reused on dim ones beats "
+                        "or its number, counted from 1. Measured on BioTISR: a calibration from the brightest acquisition reused on dim ones beats "
                         "calibrating each dim one on its own frames, one from the dimmest is worse")
     cg = r.add_mutually_exclusive_group()
     cg.add_argument("--save-calibration", metavar="CAL.json", help="write the calibration (carrier, phases, modulation) to a file")

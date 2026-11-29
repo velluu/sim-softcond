@@ -106,7 +106,7 @@ def test_brightest_acquisition_is_the_default_calibration_source(tmp_path):
     tifffile.imwrite(src, np.concatenate([dim, bright], 0).astype(np.float32))
     o = os.path.join(tmp_path, "c")
     assert cli.main(["recon", src, "-w", wfile, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration"]) == 0
-    assert "acquisition 1" in json.load(open(o + "_calibration.json"))["calibration_mode"]
+    assert "acquisition 2" in json.load(open(o + "_calibration.json"))["calibration_mode"]   # numbered from 1
 
 
 def test_short_weight_names_resolve(tmp_path, monkeypatch):

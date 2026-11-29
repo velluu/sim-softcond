@@ -204,7 +204,7 @@ def test_a_blank_acquisition_in_a_series_is_skipped_not_fatal(tmp_path, capsys):
     assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu"]) == 0
     sr = tifffile.imread(o + "_sr.tif")
     assert sr.shape == (3, 256, 256) and sr[1].max() == 0 and sr[0].max() > 0 and sr[2].max() > 0
-    assert "acquisition 1: skipped" in open(o + "_warnings.txt").read()
+    assert "acquisition 2: skipped" in open(o + "_warnings.txt").read()        # numbered from 1, as in FIJI
     f2 = _series(tmp_path, blank=(0, 1, 2))
     assert cli.main(["recon", f2, "-w", w, "-o", o + "b", "--tta", "1", "--device", "cpu"]) == 2
     assert "every acquisition was skipped" in capsys.readouterr().err
@@ -269,13 +269,13 @@ def test_loaded_or_reused_calibration_skips_blank_and_nan_acquisitions(tmp_path)
     f = _series(tmp_path, blank=(0,))
     assert cli.main(["recon", f, "-w", w, "-o", o + "l", "--tta", "1", "--device", "cpu", "--load-calibration", cal]) == 0
     a = tifffile.imread(good).astype(np.float32)
-    a[18, 5, 5] = np.nan                                              # acquisition 2 has one NaN pixel
+    a[18, 5, 5] = np.nan                                              # the third acquisition has one NaN pixel
     fn = str(tmp_path / "nan.tif")
     tifffile.imwrite(fn, a)
     assert cli.main(["recon", fn, "-w", w, "-o", o + "n", "--tta", "1", "--device", "cpu", "--reuse-calibration"]) == 0
     c = json.load(open(o + "n_calibration.json"))
-    assert c["skipped"] == [2]
-    assert "acquisition 2," not in c["calibration_mode"]                 # the NaN one is never the calibration source
+    assert c["skipped"] == [3]                                        # acquisitions are numbered from 1
+    assert "acquisition 3," not in c["calibration_mode"]                 # the NaN one is never the calibration source
 
 
 @pytest.mark.parametrize("field,value", [("physics", [1, 2]), ("shape", 256), ("report", "x"), ("kx", ["a", "b", "c"])])
@@ -315,7 +315,7 @@ def test_calibration_records_line_up_with_acquisitions(tmp_path):
     f = _series(tmp_path, blank=(1,))
     assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu"]) == 0
     c = json.load(open(o + "_calibration.json"))
-    assert len(c["acquisitions"]) == 3 and c["acquisitions"][1] is None and c["skipped"] == [1]
+    assert len(c["acquisitions"]) == 3 and c["acquisitions"][1] is None and c["skipped"] == [2]
     assert c["acquisitions"][0]["angles"] and c["acquisitions"][2]["angles"]
 
 
@@ -341,7 +341,7 @@ def test_reused_calibration_records_line_up_with_acquisitions(tmp_path):
     f = _series(tmp_path, blank=(1,))
     assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration"]) == 0
     c = json.load(open(o + "_calibration.json"))
-    assert c["skipped"] == [1] and c["shared_calibration"] and len(c["acquisitions"]) == 1
+    assert c["skipped"] == [2] and c["shared_calibration"] and len(c["acquisitions"]) == 1
 
 
 @pytest.mark.parametrize("field,value", [("na", None), ("ampl", [0.0, 0.0, 0.0])])
@@ -448,7 +448,7 @@ def test_shared_calibration_is_stored_once(tmp_path):
     assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration"]) == 0
     c = json.load(open(o + "_calibration.json"))
     assert c["shared_calibration"] and len(c["acquisitions"]) == 1 and c["acquisitions"][0]["angles"]
-    assert c["skipped"] == [1]
+    assert c["skipped"] == [2]
 
 
 def test_calibration_state_accepts_numpy_numbers_and_refuses_bools():
@@ -529,4 +529,4 @@ def test_a_prefix_in_a_folder_that_cannot_exist_is_reported_as_such(tmp_path, ca
     notes.write_text("x")
     assert cli.main(["recon", f, "-w", w, "-o", str(notes / "out"), "--tta", "1", "--device", "cpu"]) == 2
     err = capsys.readouterr().err
-    assert "cannot write results with the output prefix" in err and "earlier result" not in err
+    assert "is a file, not a folder" in err and "earlier result" not in err

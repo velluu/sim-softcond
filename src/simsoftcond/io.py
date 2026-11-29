@@ -7,6 +7,8 @@ import numpy as np
 def read_any(path):
     """TIFF (.tif/.tiff), MRC (.mrc, needs mrcfile) or NumPy (.npy) -> float32 array."""
     ext = os.path.splitext(path)[1].lower()
+    if os.path.isdir(path):
+        raise ValueError(f"{path} is a folder: give one raw stack file (.tif, .tiff, .mrc or .npy)")
     if not os.path.isfile(path):
         raise FileNotFoundError(f"no such file: {path}")
     if ext in (".tif", ".tiff"):

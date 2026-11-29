@@ -13,6 +13,7 @@ Every step here reproduces the training pipeline of the published checkpoints ex
 import contextlib
 import io
 import numbers
+import warnings
 
 import numpy as np
 
@@ -27,12 +28,39 @@ TRAIN_PHASES = 3
 # carrier is off by up to 2.5 % at 32 px, 1.8 % at 48 px and 0.46 % at 64 px. A 2 % carrier error already
 # costs the published networks their gain in 2 of 4 BioSR structures.
 MIN_FRAME_PX = 64
+# Plausibility of a calibration (calibration_warnings). Measured 2026-11-29 on BioTISR CCPs Cell_006 (9 raw stacks)
+# and one BioSR ER stack, full frames and 64 to 384 px crops, 130 calibrations: the 8 that found the illumination
+# pattern (within 1 deg and 2 % of a good full frame) had evenly spaced angles (full frames within 0.2 deg) and none
+# was flagged. All 122 that locked onto the sample's own spectrum instead were flagged, 118 by the angle check,
+# which v0.4.0 lacked (its 15 % spread and modulation checks left most crops silent).
+ANGLE_SPACING_TOL_DEG = 5.0
+CARRIER_SPREAD_TOL = 0.05
+# Ranges a raw SIM acquisition's optics can have. A value outside is almost always a unit slip (nm for um).
+OPTICS_RANGES = dict(pixel_size_um=(0.01, 1.0), wavelength_um=(0.3, 1.0), na=(0.2, 1.7))
+
+
+def check_optics(physics):
+    """Raise a ValueError a user can act on if a pixel size, wavelength or NA is outside the range of real optics."""
+    hint = dict(pixel_size_um="the raw camera pixel at the sample, in um (BioSR: 0.0626)",
+                wavelength_um="the emission wavelength, in um (green: 0.525)",
+                na="the objective's numerical aperture (oil: about 1.4)")
+    for k, (lo, hi) in OPTICS_RANGES.items():
+        v = physics.get(k)
+        if v is None:
+            continue
+        if not (isinstance(v, numbers.Real) and np.isfinite(v) and lo <= v <= hi):
+            label = dict(pixel_size_um="pixel size", wavelength_um="wavelength", na="NA")[k]
+            msg = f"{label} {v} is outside {lo} to {hi}: give {hint[k]}"
+            if k != "na" and isinstance(v, numbers.Real) and np.isfinite(v) and lo <= v / 1000 <= hi:
+                msg += f". Did you mean {v / 1000:g}?"
+            raise ValueError(msg)
 
 
 def merge_physics(base, override=None):
     """The weights file's physics with the non-None values of `override` on top."""
     out = dict(base)
     out.update({k: v for k, v in (override or {}).items() if v is not None})
+    check_optics(out)
     return out
 
 
@@ -132,7 +160,10 @@ def calibrated_processor(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersio
             n["f"] += 1
             return phi[i].copy(), None
         p._coarseFindCarrier, p._refineCarrier, p.find_phase = coarse, refine, find_phase
-    with contextlib.redirect_stdout(io.StringIO()):
+    # the vendored code warns (divide by zero, invalid sqrt) on frames it cannot calibrate: the result is checked
+    # (calibration_warnings, the finite Wiener check), so the console keeps one line per problem
+    with contextlib.redirect_stdout(io.StringIO()), warnings.catch_warnings(), np.errstate(all="ignore"):
+        warnings.simplefilter("ignore", RuntimeWarning)
         p.calibrate(stack)
     if n is not None and n != {"c": nb, "r": 2 * nb, "f": nb}:
         # The saved values are handed out by call order. The vendored _calibrate (usePhases) asks for the coarse
@@ -149,7 +180,8 @@ def wiener_from_processor(p, stack):
     calibration report and for callers written against v0.3."""
     stack = np.ascontiguousarray(stack, dtype=np.float32)
     used = "reconstruct_rfftw"                     # the method the published networks were trained with, no fallback
-    with contextlib.redirect_stdout(io.StringIO()):
+    with contextlib.redirect_stdout(io.StringIO()), warnings.catch_warnings(), np.errstate(all="ignore"):
+        warnings.simplefilter("ignore", RuntimeWarning)
         rec = np.asarray(p.reconstruct_rfftw(stack), dtype=np.float32)
     rec = normalize(rec).astype(np.float32)
     h, w = stack.shape[1:]
@@ -227,7 +259,7 @@ def calibrate_series(acqs, physics, on="brightest", source=""):
             raise ValueError(f"calibration acquisition {k} does not exist (the series has {len(acqs)})")
     check_stack(acqs[k], physics["angles"] * physics["phases"])
     p = calibrated_processor(normalize(acqs[k]).astype(np.float32), **processor_kwargs(physics))
-    state = calibration_state(p, physics, source=f"{source} acquisition {k}".strip())
+    state = calibration_state(p, physics, source=f"{source} acquisition {k + 1} of {len(acqs)}".strip())
     p._softcond_report = state["report"]
     return p, state, k
 
@@ -277,7 +309,12 @@ def processor_from_state(state, acqs, physics):
     if list(state["shape"]) != shape:
         raise ValueError(f"the calibration is for frames {state['shape']}, these are {shape[0]} x {shape[1]}")
     p = calibrated_processor(normalize(acq).astype(np.float32), state=state, **processor_kwargs(physics))
-    p._softcond_report = state["report"]
+    # the warnings are judged again with this version's checks (a file saved by an earlier version lacks some)
+    try:
+        warns = calibration_warnings(state["report"])
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        raise ValueError("not a valid sim-softcond calibration file (its report has no per-angle values)") from None
+    p._softcond_report = dict(state["report"], warnings=warns)
     return p
 
 
@@ -363,16 +400,33 @@ def calibration_report(p, method, pixel_size_um, na, wavelength_um):
     phi = getattr(p, "phi", None)
     rep = dict(method=method, pixel_size_um=pixel_size_um, na=na, wavelength_um=wavelength_um,
                angles=[])
-    for a in range(len(kx)):
+    nb = len(kx)
+    for a in range(nb):
         row = dict(angle_deg=float(np.degrees(np.arctan2(ky[a], kx[a]))),
                    carrier_cyc_per_um=float(f[a]),
                    pattern_period_nm=float(1000.0 / f[a]) if f[a] > 0 else None,
                    modulation=float(ampl[a]))
         if phi is not None:
-            row["phases_deg"] = [float(v) for v in np.degrees(np.asarray(phi)[a])]
+            ph = np.degrees(np.asarray(phi, dtype=np.float64)[a]).ravel()
+            if ph.size > nb and ph.size % nb == 0:
+                # the vendored code measures each angle's carrier phase in every frame of the acquisition. Only
+                # that angle's own frames carry its pattern (angle-major: frames a*P to a*P+P-1), the rest is noise
+                k = ph.size // nb
+                ph = ph[a * k:(a + 1) * k]
+            row["phases_deg"] = [float(v) for v in ph]
         rep["angles"].append(row)
     rep["warnings"] = calibration_warnings(rep)
     return rep
+
+
+def angle_spacing_error(angles_deg):
+    """Largest deviation (deg) of the pattern angles from an even spacing of 180 / n deg (angles modulo 180)."""
+    a = sorted(float(x) % 180.0 for x in angles_deg)
+    n = len(a)
+    if n < 2:
+        return 0.0
+    gaps = [a[i + 1] - a[i] for i in range(n - 1)] + [180.0 - a[-1] + a[0]]
+    return max(abs(g - 180.0 / n) for g in gaps)
 
 
 def calibration_warnings(rep):
@@ -381,8 +435,16 @@ def calibration_warnings(rep):
     if min(mods) < 0.1:
         w.append(f"low pattern modulation (min {min(mods):.3f} < 0.1): the Wiener channel is "
                  "mostly noise for that angle, expect a weaker physics prior")
+    angs = [a["angle_deg"] for a in rep["angles"]]
+    err = angle_spacing_error(angs)
+    if len(angs) > 1 and err > ANGLE_SPACING_TOL_DEG:
+        w.append(f"pattern angles {', '.join(f'{x % 180:.1f}' for x in sorted(angs, key=lambda x: x % 180))} deg "
+                 f"are not evenly spaced ({180 / len(angs):.0f} deg apart, off by {err:.1f} deg): the calibration "
+                 "probably found the sample's own structure instead of the illumination pattern, so the Wiener "
+                 "image is wrong. Calibrate on a full bright field (crop after reconstruction, or reuse a "
+                 "calibration with --load-calibration). Ignore this if your pattern angles are not evenly spaced")
     fs = [a["carrier_cyc_per_um"] for a in rep["angles"]]
-    if max(fs) > 0 and (max(fs) - min(fs)) / max(fs) > 0.15:
-        w.append(f"carrier magnitudes differ by more than 15 % across angles ({min(fs):.3f} to "
-                 f"{max(fs):.3f} cyc/um): check the calibration or the frame order")
+    if max(fs) > 0 and (max(fs) - min(fs)) / max(fs) > CARRIER_SPREAD_TOL:
+        w.append(f"carrier magnitudes differ by more than {100 * CARRIER_SPREAD_TOL:.0f} % across angles "
+                 f"({min(fs):.3f} to {max(fs):.3f} cyc/um): check the calibration or the frame order")
     return w

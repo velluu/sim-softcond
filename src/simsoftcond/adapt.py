@@ -125,6 +125,23 @@ def finetune(model, pairs, steps=1000, lr=5e-5, batch=12, patch=128, device="cpu
     return m, hist, snaps
 
 
+def fit_loss(model, pairs, device="cpu", size=256):
+    """The training loss of `model` on a fixed centre crop (up to `size` raw px, a multiple of 8) of every pair, in
+    eval mode without augmentation: the same number before and after a fine-tune, unlike the per-step loss on
+    random patches."""
+    m = copy.deepcopy(model).to(device).float().eval()
+    total = 0.0
+    with torch.no_grad():
+        for x, y in pairs:
+            h, w = x.shape[-2:]
+            p = min(size, h, w) // 8 * 8
+            r0, c0 = (h - p) // 2, (w - p) // 2
+            xb = torch.from_numpy(np.ascontiguousarray(x[:, r0:r0 + p, c0:c0 + p]))[None].to(device)
+            yb = torch.from_numpy(np.ascontiguousarray(y[:, 2 * r0:2 * r0 + 2 * p, 2 * c0:2 * c0 + 2 * p]))[None]
+            total += float(training_loss(m(xb).float().cpu(), yb))
+    return total / len(pairs)
+
+
 def calibrated_meta(meta, model, name, n_fields, n_stacks, physics=None, **settings):
     """Metadata for the calibrated weights: the base model's, plus the calibration record and a new hash."""
     out = {k: copy.deepcopy(v) for k, v in meta.items() if k != "state_dict"}

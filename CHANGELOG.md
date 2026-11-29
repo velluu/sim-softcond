@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.1 (2026-11-29)
+
+Fixes from an acceptance test in which a microscopist followed the README on a CPU-only machine.
+
+- New warning when the pattern angles are not evenly spaced: the calibration then found the sample's own structure instead of the illumination pattern (on BioTISR crops of 64 to 384 px this happened silently). On BioTISR and BioSR test stacks it flagged all 122 wrong calibrations and none of the 8 right ones. The carrier-spread warning now fires above 5 % (was 15 %). A loaded calibration file is judged with the current checks. The README explains crops.
+- `calibrate` refuses an `-o` that is its `--weights` file, a shipped weights file or one of its inputs, and checks the output folder before training. It prints the fit to the reference fields before and after (fixed centre crops, no augmentation) and warns when the fit did not improve.
+- Pixel size, wavelength and NA outside the range of real optics stop with one line that names the likely unit slip (`--pixel-size 65`: did you mean 0.065?). The vendored calibration no longer prints numpy warnings.
+- `recon` checks the output folders (`-o`, `--save-calibration`, `--error-file`) before any work.
+- Acquisitions are numbered from 1 everywhere (warnings, `--calibrate-on`, `skipped` in `_calibration.json`), as FIJI numbers frames.
+- Every warning goes to `_warnings.txt`, including the optics warnings.
+- One-line errors for a binary file given as `--load-calibration`, option typos (no usage block) and a folder given as the input or the weights.
+- The calibration report lists the 3 phases of each angle (was 9, 6 of them noise).
+- README: release checksum and `cd` step, the Python example picks the GPU only when there is one, the `-b16` weights as the measured starting point for `calibrate`, per-acquisition scaling of time-lapse outputs, `--no-diagnostics` wording. The release ships `tests/`.
+
 ## 0.4.0 (2026-11-29)
 
 - Fixed: `sim-softcond selftest` crashed on every machine with a CUDA GPU.
