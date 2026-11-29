@@ -305,7 +305,9 @@ def test_an_mrc_with_a_nonstandard_header_reads_without_warnings(tmp_path):
         fh.seek(208)
         fh.write(b"XXXX")
     with warnings.catch_warnings():
-        warnings.simplefilter("error")
+        # the RuntimeWarnings mrcfile printed in 0.4.1. Its own DeprecationWarnings (numpy 2.5 deprecates setting
+        # an array's dtype) are not shown to users by Python's default filters
+        warnings.simplefilter("error", RuntimeWarning)
         a = read_any(f)
     assert a.shape == (9, 64, 64) and np.array_equal(a, data)
 
