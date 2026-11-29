@@ -10,7 +10,9 @@ if [ -t 0 ] && [ "${1:-}" != "--yes" ]; then
 fi
 if [ -f "$PREFIX/fiji-installed.txt" ]; then
   while IFS= read -r d; do
-    case "$d" in */scripts/Plugins/SIM_SoftCond) rm -rf "$d" && echo "removed FIJI menu entries: $d" ;; esac
+    case "$d" in */scripts/Plugins/SIM_SoftCond)
+      if rm -rf "$d" 2>/dev/null; then echo "removed FIJI menu entries: $d"; else echo "could not remove $d (no permission), delete it by hand"; fi ;;
+    esac
   done < "$PREFIX/fiji-installed.txt"
 fi
 for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do

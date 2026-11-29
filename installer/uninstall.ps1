@@ -11,7 +11,10 @@ if (-not $Yes) {
 $record = Join-Path $Prefix "fiji-installed.txt"
 if (Test-Path $record) {
   foreach ($d in Get-Content -Encoding UTF8 $record) {
-    if ($d -like "*\scripts\Plugins\SIM_SoftCond" -and (Test-Path $d)) { Remove-Item -Recurse -Force $d; Write-Host "removed FIJI menu entries: $d" }
+    if ($d -like "*\scripts\Plugins\SIM_SoftCond" -and (Test-Path $d)) {
+      try { Remove-Item -Recurse -Force $d; Write-Host "removed FIJI menu entries: $d" }
+      catch { Write-Host "could not remove $d (no permission), delete it by hand" }
+    }
   }
 }
 $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)

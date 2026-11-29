@@ -104,9 +104,12 @@ Say "6/6 FIJI"
 $FijiNote = "FIJI: skipped (-NoFiji)."
 if (-not $NoFiji) {
   $fa = @{}; if ($Fiji) { $fa["Fiji"] = $Fiji }
-  $out = & "$Prefix\bin\sim-softcond-add-to-fiji.ps1" @fa
+  # FIJI never stops the install: the tool is installed and checked by now
+  try { $out = @(& "$Prefix\bin\sim-softcond-add-to-fiji.ps1" @fa); $code = $LASTEXITCODE }
+  catch { $out = @("FIJI: could not add the menu entries ($($_.Exception.Message))"); $code = 1 }
   $out | ForEach-Object { Write-Host $_ }
-  if ($LASTEXITCODE -eq 0 -and $out) { $FijiNote = ($out | Select-Object -Last 1) }
+  if ($code -eq 0 -and $out) { $FijiNote = ($out | Select-Object -Last 1) }
+  elseif ($out -match "cannot write|could not") { $FijiNote = ($out -match "cannot write|could not" | Select-Object -Last 1) }
   else { $FijiNote = "FIJI: not found. When it is installed, run: powershell -ExecutionPolicy Bypass -File `"$Prefix\bin\sim-softcond-add-to-fiji.ps1`" -Fiji C:\path\to\Fiji.app" }
 }
 

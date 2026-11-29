@@ -41,6 +41,9 @@ done
 [ -t 0 ] || YES=1                                   # no terminal to ask in
 case "$PREFIX" in */sim-softcond) ;; *) PREFIX="$PREFIX/sim-softcond" ;; esac   # the uninstaller removes only such a folder
 case "$PREFIX" in /*) ;; *) PREFIX="$PWD/$PREFIX" ;; esac                      # absolute: the command and FIJI store it
+case "$PREFIX" in *[\"\$\`\\]*)                     # the command and the shell profile line hold the folder in "..."
+  echo "sim-softcond cannot be installed into a folder whose path contains \" \$ \` or \\ ($PREFIX). Choose another with --prefix."; exit 1 ;;
+esac
 if [ -d "$PREFIX" ] && [ -n "$(ls -A "$PREFIX" 2>/dev/null)" ] && [ ! -f "$PREFIX/install.log" ]; then
   echo "$PREFIX exists and is not a sim-softcond install. Move it away or choose another folder with --prefix."; exit 1
 fi
@@ -124,7 +127,10 @@ if [ "$NO_FIJI" = 0 ]; then
     echo "$out"; FIJI_NOTE="$(echo "$out" | tail -1)"
   else
     echo "$out"
-    FIJI_NOTE="FIJI: not found. When it is installed, run: \"$PREFIX/bin/sim-softcond-add-to-fiji\" /path/to/Fiji.app"
+    case "$out" in
+      *"cannot write"*) FIJI_NOTE="$(echo "$out" | grep "cannot write" | tail -1)" ;;
+      *) FIJI_NOTE="FIJI: not found. When it is installed, run: \"$PREFIX/bin/sim-softcond-add-to-fiji\" /path/to/Fiji.app" ;;
+    esac
   fi
 fi
 

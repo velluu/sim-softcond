@@ -34,22 +34,29 @@ sys.stdout.write(urllib.parse.quote(os.fsencode(sys.argv[1]), safe="".join(chr(c
 EXE="$(pct "$PREFIX/env/bin/sim-softcond")"
 W_RECON="$(pct "$PREFIX/weights/biosr-CCPs-unet-w2-b16-robust.pt")"
 W_CAL="$(pct "$PREFIX/weights/biosr-CCPs-unet-w2-b16.pt")"
-done_list=()
-for f in "${found[@]}"; do
-  dest="$f/scripts/Plugins/SIM_SoftCond"
-  mkdir -p "$dest"
+# one FIJI: 1 if its menu folder cannot be written (a FIJI installed by an administrator), and nothing is left half done
+add_one() {
+  local dest="$1/scripts/Plugins/SIM_SoftCond"
+  { mkdir -p "$dest" && [ -w "$dest" ]; } 2>/dev/null || return 1
+  # recorded before writing, so the uninstaller removes whatever gets written
+  grep -qxF "$dest" "$PREFIX/fiji-installed.txt" 2>/dev/null || echo "$dest" >> "$PREFIX/fiji-installed.txt"
   sed -e "s|value=\"sim-softcond\", persistKey=\"simsoftcond.exe\") exe|value=\"$(esc "$EXE")\", persistKey=\"simsoftcond.exe\") exe|" \
       -e "s|style=\"file\", persistKey=\"simsoftcond.reconstruct.weights\") weights|style=\"file\", value=\"$(esc "$W_RECON")\", persistKey=\"simsoftcond.reconstruct.weights\") weights|" \
-      "$SRC/SIM_SoftCond.ijm" > "$dest/Reconstruct.ijm"
+      "$SRC/SIM_SoftCond.ijm" 2>/dev/null > "$dest/Reconstruct.ijm" || return 1
   sed -e "s|value=\"sim-softcond\", persistKey=\"simsoftcond.exe\") exe|value=\"$(esc "$EXE")\", persistKey=\"simsoftcond.exe\") exe|" \
       -e "s|style=\"file\", persistKey=\"simsoftcond.calibrate.weights\") weights|style=\"file\", value=\"$(esc "$W_CAL")\", persistKey=\"simsoftcond.calibrate.weights\") weights|" \
-      "$SRC/SIM_SoftCond_Calibrate.ijm" > "$dest/Calibrate_to_my_microscope.ijm"
+      "$SRC/SIM_SoftCond_Calibrate.ijm" 2>/dev/null > "$dest/Calibrate_to_my_microscope.ijm" || return 1
   grep -qF "$EXE" "$dest/Reconstruct.ijm" && grep -qF "$EXE" "$dest/Calibrate_to_my_microscope.ijm" \
     && grep -qF "$W_RECON" "$dest/Reconstruct.ijm" && grep -qF "$W_CAL" "$dest/Calibrate_to_my_microscope.ijm" \
     || { echo "FIJI: could not fill in the program and weights paths in $dest"; exit 1; }
-  grep -qxF "$dest" "$PREFIX/fiji-installed.txt" 2>/dev/null || echo "$dest" >> "$PREFIX/fiji-installed.txt"
-  done_list+=("$f")
+}
+done_list=()
+for f in "${found[@]}"; do
+  if add_one "$f"; then done_list+=("$f")
+  else echo "FIJI: cannot write into $f (no permission), skipped. A FIJI in your own folders works: sim-softcond-add-to-fiji /path/to/Fiji.app"
+  fi
 done
+[ ${#done_list[@]} -gt 0 ] || exit 1
 for f in "${done_list[@]}"; do
   echo "FIJI: Plugins > SIM SoftCond added to $f (restart FIJI to see it)"
 done

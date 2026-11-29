@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.2 (2026-11-29)
+
+Installer fixes from the independent check of 0.5.1. The Python package is unchanged apart from its version.
+
+- A FIJI you cannot write into (one an administrator installed in C:\Program Files, /Applications or /opt) is skipped with a message saying so, and the install finishes. On Windows it stopped the install with a PowerShell error before the PATH was set (since 0.5.0). On macOS and Linux it printed "Permission denied" and then "FIJI: not found".
+- macOS and Linux: an install folder whose path contains " $ ` or \ is refused with a message. This corrects 0.5.1's notes: a quote or $ in the folder name broke the `sim-softcond` command, and FIJI read a backslash as an escape. Windows was not affected (" is not allowed in its folder names, and the command holds no path).
+- Corrects 0.5.1's "works in any FIJI": the menu entries read the paths whether FIJI's Java reads files as UTF-8 or as Windows-1252. On Linux, FIJI also needs a UTF-8 locale (the desktop default) to open a folder with letters outside ASCII.
+- The uninstallers say which FIJI folder they could not remove and carry on. The installer records a FIJI folder before writing into it, so the uninstaller removes a half-finished write too.
+
 ## 0.5.1 (2026-11-29)
 
 Installer fixes from the independent check of 0.5.0. The Python package is unchanged apart from its version.
@@ -7,7 +16,7 @@ Installer fixes from the independent check of 0.5.0. The Python package is uncha
 - Windows: a user folder with letters outside ASCII (for example C:\Users\Müller) broke the `sim-softcond` command, which now finds its folder by itself. The double-click uninstaller can delete its own folder. PATH is edited in the registry with its type kept, so entries such as %USERPROFILE%\... stay expandable.
 - macOS and Linux: an install folder given as a relative path is made absolute (the command failed outside that folder). Uninstalling keeps a symlinked shell profile a symlink with its permissions, and leaves no blank line.
 - Both: the self-test runs before FIJI, PATH or the shell profile are changed. An existing folder named `sim-softcond` that is not an install is refused instead of being used.
-- FIJI: the program and weights paths go into the menu entries percent-encoded, so an install folder with letters outside ASCII, or a quote, % or + in its name, works in any FIJI, including an older one on Java 8 that reads the macros as Windows-1252 (0.5.0 gave "FIJI cannot find the sim-softcond program" there; checked in a real FIJI with that encoding forced). Such a folder shows in the dialog as %XX codes, for example M%C3%BCller.
+- FIJI: the program and weights paths go into the menu entries percent-encoded, so an install folder with letters outside ASCII, or % or + in its name, works in FIJI whether its Java reads the macros as UTF-8 or as Windows-1252 (an older FIJI on Java 8 on Windows; wording corrected in 0.5.2) (0.5.0 gave "FIJI cannot find the sim-softcond program" there; checked in a real FIJI with that encoding forced). Such a folder shows in the dialog as %XX codes, for example M%C3%BCller.
 - FIJI: each dialog remembers its own last values. Before, FIJI kept one remembered value per field name for all its scripts, so Calibrate could start from the weights last used in Reconstruct (or another plugin's "input" or "output" could appear in these dialogs).
 - Windows: the double-click uninstaller no longer prints "The batch file cannot be found" after deleting its folder, and if another program still holds the folder it says so and what to do. The record of FIJI folders is UTF-8, so FIJI folders with letters outside Windows-1252 are found again at uninstall.
 - README: what to do when macOS or Windows warns about the unsigned download (it was only in each download's README.txt).

@@ -37,19 +37,29 @@ $Exe = Pct (("$Prefix\env\Scripts\sim-softcond.exe") -replace "\\", "/")
 $WRecon = Pct (("$Prefix\weights\biosr-CCPs-unet-w2-b16-robust.pt") -replace "\\", "/")
 $WCal = Pct (("$Prefix\weights\biosr-CCPs-unet-w2-b16.pt") -replace "\\", "/")
 $record = Join-Path $Prefix "fiji-installed.txt"
+# the macros with this install's paths filled in, made once (they do not depend on the FIJI folder)
+$r = (Get-Content -Raw "$Src\SIM_SoftCond.ijm").Replace(
+      'value="sim-softcond", persistKey="simsoftcond.exe") exe', "value=`"$Exe`", persistKey=`"simsoftcond.exe`") exe").Replace(
+      'style="file", persistKey="simsoftcond.reconstruct.weights") weights', "style=`"file`", value=`"$WRecon`", persistKey=`"simsoftcond.reconstruct.weights`") weights")
+$c = (Get-Content -Raw "$Src\SIM_SoftCond_Calibrate.ijm").Replace(
+      'value="sim-softcond", persistKey="simsoftcond.exe") exe', "value=`"$Exe`", persistKey=`"simsoftcond.exe`") exe").Replace(
+      'style="file", persistKey="simsoftcond.calibrate.weights") weights', "style=`"file`", value=`"$WCal`", persistKey=`"simsoftcond.calibrate.weights`") weights")
+if (-not ($r.Contains($Exe) -and $c.Contains($Exe) -and $r.Contains($WRecon) -and $c.Contains($WCal))) { Write-Output "FIJI: could not fill in the program and weights paths"; exit 1 }
+$added = @()
 foreach ($f in $found) {
   $dest = Join-Path $f "scripts\Plugins\SIM_SoftCond"
-  New-Item -ItemType Directory -Force -Path $dest | Out-Null
-  $r = (Get-Content -Raw "$Src\SIM_SoftCond.ijm").Replace(
-        'value="sim-softcond", persistKey="simsoftcond.exe") exe', "value=`"$Exe`", persistKey=`"simsoftcond.exe`") exe").Replace(
-        'style="file", persistKey="simsoftcond.reconstruct.weights") weights', "style=`"file`", value=`"$WRecon`", persistKey=`"simsoftcond.reconstruct.weights`") weights")
-  $c = (Get-Content -Raw "$Src\SIM_SoftCond_Calibrate.ijm").Replace(
-        'value="sim-softcond", persistKey="simsoftcond.exe") exe', "value=`"$Exe`", persistKey=`"simsoftcond.exe`") exe").Replace(
-        'style="file", persistKey="simsoftcond.calibrate.weights") weights', "style=`"file`", value=`"$WCal`", persistKey=`"simsoftcond.calibrate.weights`") weights")
-  if (-not ($r.Contains($Exe) -and $c.Contains($Exe) -and $r.Contains($WRecon) -and $c.Contains($WCal))) { Write-Output "FIJI: could not fill in the program and weights paths"; exit 1 }
-  [IO.File]::WriteAllText((Join-Path $dest "Reconstruct.ijm"), $r, (New-Object Text.UTF8Encoding $false))
-  [IO.File]::WriteAllText((Join-Path $dest "Calibrate_to_my_microscope.ijm"), $c, (New-Object Text.UTF8Encoding $false))
-  if (-not ((Test-Path $record) -and ((Get-Content -Encoding UTF8 $record) -contains $dest))) { Add-Content -Encoding UTF8 -Path $record -Value $dest }
+  try {
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    # recorded before writing, so the uninstaller removes whatever gets written
+    if (-not ((Test-Path $record) -and ((Get-Content -Encoding UTF8 $record) -contains $dest))) { Add-Content -Encoding UTF8 -Path $record -Value $dest }
+    [IO.File]::WriteAllText((Join-Path $dest "Reconstruct.ijm"), $r, (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText((Join-Path $dest "Calibrate_to_my_microscope.ijm"), $c, (New-Object Text.UTF8Encoding $false))
+    $added += $f
+  } catch {
+    # a FIJI installed by an administrator, for example in C:\Program Files
+    Write-Output "FIJI: cannot write into $f (no permission), skipped. A FIJI in your own folders works: sim-softcond-add-to-fiji.ps1 -Fiji C:\path\to\Fiji.app"
+  }
 }
-foreach ($f in $found) { Write-Output "FIJI: Plugins > SIM SoftCond added to $f (restart FIJI to see it)" }
+foreach ($f in $added) { Write-Output "FIJI: Plugins > SIM SoftCond added to $f (restart FIJI to see it)" }
+if ($added.Count -eq 0) { exit 1 }
 exit 0

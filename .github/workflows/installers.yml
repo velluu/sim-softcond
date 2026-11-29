@@ -111,6 +111,20 @@ jobs:
           if ($key.GetValueKind("Path") -ne [Microsoft.Win32.RegistryValueKind]::ExpandString) { Write-Host "PATH is not REG_EXPAND_SZ"; exit 1 }
           if (($p -split ";") -notcontains "$env:P\bin") { Write-Host "bin not on the user PATH"; exit 1 }
 
+      - name: A FIJI the user cannot write into is skipped with a message, a folder name with a quote is refused (macOS, Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p "$HOME/RO Fiji/jars" "$HOME/RO Fiji/scripts" && chmod a-w "$HOME/RO Fiji/scripts"
+          set +e; out="$("$P/bin/sim-softcond-add-to-fiji" "$HOME/RO Fiji" 2>&1)"; code=$?; set -e
+          echo "$out"; echo "exit $code"
+          [ "$code" = 1 ] && echo "$out" | grep -q "cannot write into" && ! echo "$out" | grep -qi "permission denied"
+          ! grep -qF "RO Fiji" "$P/fiji-installed.txt"
+          chmod u+w "$HOME/RO Fiji/scripts"
+          cd dl/sim-softcond-*-*/
+          set +e; out="$(bash install.sh --cpu --yes --no-fiji --prefix "$HOME/bad\"name" < /dev/null 2>&1)"; code=$?; set -e
+          echo "$out"; [ "$code" = 1 ] && echo "$out" | grep -q "cannot be installed into a folder" && test ! -e "$HOME/bad\"name"
+
       - name: Uninstall (macOS, Linux)
         if: runner.os != 'Windows'
         shell: bash
@@ -145,3 +159,21 @@ jobs:
           $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment")
           $p = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
           if (($p -split ";") -contains "$env:P\bin") { Write-Host "PATH entry left"; exit 1 }
+
+      - name: A FIJI the user cannot write into does not stop the install (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ro = "$HOME\RO Fiji"
+          New-Item -ItemType Directory -Force "$ro\jars", "$ro\scripts" | Out-Null
+          icacls "$ro\scripts" /deny "${env:USERNAME}:(OI)(CI)W" | Out-Null
+          Set-Location (Get-ChildItem -Directory dl\sim-softcond-*-windows).FullName
+          $out = powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Cpu -NoPath -Fiji $ro -Prefix "$HOME\second" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { Write-Host "the install stopped ($code)"; exit 1 }
+          if ($out -notmatch "cannot write into") { Write-Host "no message about the FIJI"; exit 1 }
+          if ($out -notmatch "is installed") { Write-Host "no summary"; exit 1 }
+          if (Test-Path "$ro\scripts\Plugins") { Write-Host "something was written into the FIJI"; exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\second\sim-softcond\uninstall.ps1" -Yes
+          if (Test-Path "$HOME\second\sim-softcond") { Write-Host "second install left"; exit 1 }
