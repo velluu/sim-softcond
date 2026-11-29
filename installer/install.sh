@@ -2,7 +2,7 @@
 # sim-softcond installer for macOS (Apple Silicon) and Linux.
 #
 # Installs, in one folder of its own: a private Python, PyTorch (the CUDA build on a Linux PC with an NVIDIA GPU,
-# else the CPU build, the Apple GPU build on a Mac), sim-softcond, the published weights, a `sim-softcond` command
+# else the CPU build; on a Mac it runs on the CPU), sim-softcond, the published weights, a `sim-softcond` command
 # and, when FIJI is found, the menu entries Plugins > SIM SoftCond. Nothing outside that folder is changed except
 # the FIJI menu folder and, if you agree, one line in your shell profile. Needs internet: Python and PyTorch are
 # downloaded during the install.
@@ -40,6 +40,10 @@ while [ $# -gt 0 ]; do
 done
 [ -t 0 ] || YES=1                                   # no terminal to ask in
 case "$PREFIX" in */sim-softcond) ;; *) PREFIX="$PREFIX/sim-softcond" ;; esac   # the uninstaller removes only such a folder
+case "$PREFIX" in /*) ;; *) PREFIX="$PWD/$PREFIX" ;; esac                      # absolute: the command and FIJI store it
+if [ -d "$PREFIX" ] && [ -n "$(ls -A "$PREFIX" 2>/dev/null)" ] && [ ! -f "$PREFIX/install.log" ]; then
+  echo "$PREFIX exists and is not a sim-softcond install. Move it away or choose another folder with --prefix."; exit 1
+fi
 
 say()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
 fail() { printf '\n\033[31msim-softcond install failed: %s\033[0m\nThe log is in %s\n' "$*" "$PREFIX/install.log"; exit 1; }
@@ -108,6 +112,9 @@ EOF
 chmod +x "$PREFIX/bin/sim-softcond"
 cp "$HERE/add-to-fiji.sh" "$PREFIX/bin/sim-softcond-add-to-fiji" && chmod +x "$PREFIX/bin/sim-softcond-add-to-fiji"
 mkdir -p "$PREFIX/fiji" && cp "$PAYLOAD"/fiji/*.ijm "$PREFIX/fiji/"
+cp "$HERE/uninstall.sh" "$PREFIX/uninstall.sh" && chmod +x "$PREFIX/uninstall.sh"
+say "Checking the install"
+"$PREFIX/bin/sim-softcond" selftest || fail "the self-test failed (FIJI and your shell profile were not changed)"
 
 # 6. FIJI menu entries
 say "6/6 FIJI"
@@ -121,9 +128,6 @@ if [ "$NO_FIJI" = 0 ]; then
   fi
 fi
 
-# the uninstaller
-cp "$HERE/uninstall.sh" "$PREFIX/uninstall.sh" && chmod +x "$PREFIX/uninstall.sh"
-
 # shell profile (asked, never silently)
 PATH_NOTE=""
 case ":$PATH:" in *":$PREFIX/bin:"*) ;; *)
@@ -133,7 +137,10 @@ case ":$PATH:" in *":$PREFIX/bin:"*) ;; *)
     printf '\nAdd sim-softcond to your terminal (one line in %s)? [y/N] ' "$RC"; read -r ans || ans=""
   else ans=""; fi
   if [ "$ans" = "y" ] || [ "$ans" = "Y" ]; then
-    grep -qF "# sim-softcond" "$RC" 2>/dev/null || printf '\n%s\n' "$LINE" >> "$RC"
+    if ! grep -qF "# sim-softcond" "$RC" 2>/dev/null; then
+      [ -s "$RC" ] && [ -n "$(tail -c 1 "$RC")" ] && printf '\n' >> "$RC"     # end the last line first
+      printf '%s\n' "$LINE" >> "$RC"
+    fi
     PATH_NOTE="Open a new terminal, then type: sim-softcond --help"
   else
     PATH_NOTE="In a terminal, run it as: \"$PREFIX/bin/sim-softcond\" --help"
@@ -141,8 +148,6 @@ case ":$PATH:" in *":$PREFIX/bin:"*) ;; *)
 esac
 
 rm -rf "$PREFIX/cache"                                     # downloaded packages, not needed after the install
-say "Checking the install"
-"$PREFIX/bin/sim-softcond" selftest || fail "the self-test failed"
 DEVICE="$("$PY" -c 'import torch; print("NVIDIA GPU (CUDA)" if torch.cuda.is_available() else "CPU")')"
 
 say "sim-softcond $VERSION is installed."

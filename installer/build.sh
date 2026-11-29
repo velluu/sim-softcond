@@ -46,7 +46,7 @@ Remove it with:  bash ~/.local/share/sim-softcond/uninstall.sh
 EOF
     ;;
     windows) cat <<EOF
-sim-softcond $V for Windows 10 and 11
+sim-softcond $V for Windows
 
 Install
   1. Unpack this folder, then double-click "Install sim-softcond.bat".

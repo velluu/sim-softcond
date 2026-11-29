@@ -33,7 +33,7 @@ Download the file for your computer from the [latest release](https://github.com
 |---|---|
 | **macOS** (Apple Silicon) | double-click `Install sim-softcond.command` |
 | **Linux** | run `bash install.sh` in the unpacked folder |
-| **Windows** 10 and 11 | double-click `Install sim-softcond.bat` |
+| **Windows** | double-click `Install sim-softcond.bat` |
 
 The installer downloads Python and PyTorch (the CUDA build on a PC with an NVIDIA GPU), puts the tool and its weights in a folder of its own, adds **Plugins > SIM SoftCond** to FIJI and checks the result. It needs internet and takes a few minutes. Each download's `README.txt` says where it installs and how to remove it. To install into a Python environment of your own instead, see [Install with pip](docs/guide.md#install-with-pip-without-the-installer).
 
@@ -92,11 +92,11 @@ The illumination pattern (angles, period, phases) is measured from the raw frame
 
 ## Requirements
 
-- macOS on Apple Silicon, Linux (x86-64 or ARM64) or Windows 10 and 11. Intel Macs are not supported: PyTorch 2.4 and newer is not built for them.
-- An NVIDIA GPU is optional. A 512 x 512 acquisition takes about 35 ms on an H100, 68 ms on a laptop RTX 4060 and 1.2 to 1.4 s on a laptop CPU (0.49M network, one pass).
+- macOS on Apple Silicon, Linux (x86-64 or ARM64) or Windows. Intel Macs are not supported: PyTorch 2.4 and newer is not built for them.
+- An NVIDIA GPU is optional. A 512 x 512 acquisition takes about 35 ms on an H100, 68 ms on a laptop RTX 4060 and 1.2 to 1.6 s on a laptop CPU (Core Ultra 9 185H), after the first acquisition (0.49M network, one pass).
 - Raw data: 2D-SIM with 3 angles x 3 phases, full camera frames ([why full frames](docs/guide.md#crops)).
 
-Every change is tested on Linux, macOS and Windows, and the installers are installed, used and removed on each.
+Every change is tested on Linux (Ubuntu), macOS (Apple Silicon) and Windows (Server 2025), and the installers are installed, used and removed on each.
 
 ## Cite
 

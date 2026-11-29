@@ -15,7 +15,9 @@ if [ -f "$PREFIX/fiji-installed.txt" ]; then
 fi
 for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
   if [ -f "$rc" ] && grep -qF "# sim-softcond" "$rc"; then
-    grep -vF "# sim-softcond" "$rc" > "$rc.sim-softcond-tmp" && mv "$rc.sim-softcond-tmp" "$rc" && echo "removed the line from $rc"
+    tmp="$(mktemp)"                                # written back in place: keeps a symlink and the file's permissions
+    grep -vF "# sim-softcond" "$rc" > "$tmp" || true
+    cat "$tmp" > "$rc" && rm -f "$tmp" && echo "removed the line from $rc"
   fi
 done
 case "$PREFIX" in */sim-softcond) rm -rf "$PREFIX" && echo "removed $PREFIX" ;; *) echo "not removing $PREFIX (unexpected name)" ;; esac

@@ -20,6 +20,10 @@ $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Payload = Join-Path $Here "payload"
 if (-not $Prefix) { $Prefix = if ($env:SIMSOFTCOND_HOME) { $env:SIMSOFTCOND_HOME } else { Join-Path $env:LOCALAPPDATA "sim-softcond" } }
 if ((Split-Path -Leaf $Prefix) -ne "sim-softcond") { $Prefix = Join-Path $Prefix "sim-softcond" }   # the uninstaller removes only such a folder
+$Prefix = [IO.Path]::GetFullPath($Prefix)
+if ((Test-Path $Prefix) -and (Get-ChildItem -Force $Prefix | Select-Object -First 1) -and -not (Test-Path "$Prefix\install.log")) {
+  Write-Host "$Prefix exists and is not a sim-softcond install. Move it away or choose another folder with -Prefix."; exit 1
+}
 
 function Say($m) { Write-Host ""; Write-Host $m -ForegroundColor Cyan }
 function Fail($m) { Write-Host ""; Write-Host "sim-softcond install failed: $m" -ForegroundColor Red; Write-Host "The log is in $Prefix\install.log"; exit 1 }
@@ -76,19 +80,23 @@ foreach ($line in Get-Content "$Prefix\weights\SHA256SUMS") {
 }
 
 # the command: the installed program with the weights folder set, so short names such as CCPs-b16-robust work
-@"
+# paths relative to the .cmd itself (%~dp0), so a user folder with letters outside ASCII needs no encoding
+@'
 @echo off
-if not defined SIMSOFTCOND_WEIGHTS set "SIMSOFTCOND_WEIGHTS=$Prefix\weights"
-"$Prefix\env\Scripts\sim-softcond.exe" %*
-"@ | Set-Content -Encoding ASCII "$Prefix\bin\sim-softcond.cmd"
+if not defined SIMSOFTCOND_WEIGHTS set "SIMSOFTCOND_WEIGHTS=%~dp0..\weights"
+"%~dp0..\env\Scripts\sim-softcond.exe" %*
+'@ | Set-Content -Encoding ASCII "$Prefix\bin\sim-softcond.cmd"
 Copy-Item "$Payload\fiji\*.ijm" "$Prefix\fiji\" -Force
 Copy-Item "$Here\add-to-fiji.ps1" "$Prefix\bin\sim-softcond-add-to-fiji.ps1" -Force
 Copy-Item "$Here\uninstall.ps1" "$Prefix\uninstall.ps1" -Force
-@"
-@echo off
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0uninstall.ps1"
-pause
-"@ | Set-Content -Encoding ASCII "$Prefix\Uninstall sim-softcond.bat"
+# one line: cmd leaves the folder first and never reads this file again after the folder is gone
+'@echo off & cd /d "%TEMP%" & powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0uninstall.ps1" %* & pause & exit /b' |
+  Set-Content -Encoding ASCII "$Prefix\Uninstall sim-softcond.bat"
+
+# the self-test before FIJI and PATH are touched
+Say "Checking the install"
+& "$Prefix\bin\sim-softcond.cmd" selftest
+if ($LASTEXITCODE -ne 0) { Fail "the self-test failed (FIJI and your PATH were not changed)" }
 
 # 6. FIJI menu entries
 Say "6/6 FIJI"
@@ -104,18 +112,19 @@ if (-not $NoFiji) {
 # user PATH, so `sim-softcond` works in a new terminal (removed again by the uninstaller)
 $PathNote = "In a terminal, run it as: `"$Prefix\bin\sim-softcond.cmd`" --help"
 if (-not $NoPath) {
-  $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-  if (-not $userPath) { $userPath = "" }
+  # in the registry, keeping the value's type (entries such as %USERPROFILE%\... stay expandable)
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
+  $userPath = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
   if (($userPath -split ";") -notcontains "$Prefix\bin") {
-    [Environment]::SetEnvironmentVariable("Path", ($userPath.TrimEnd(";") + ";$Prefix\bin").TrimStart(";"), "User")
+    $key.SetValue("Path", ($userPath.TrimEnd(";") + ";$Prefix\bin").TrimStart(";"), [Microsoft.Win32.RegistryValueKind]::ExpandString)
   }
+  $key.Close()
+  [Environment]::SetEnvironmentVariable("SIMSOFTCOND_PATH_REFRESH", "1", "User")      # tells Windows that PATH changed,
+  [Environment]::SetEnvironmentVariable("SIMSOFTCOND_PATH_REFRESH", $null, "User")    # so new terminals see it
   $PathNote = "Open a new terminal, then type: sim-softcond --help"
 }
 
 Remove-Item -Recurse -Force "$Prefix\cache" -ErrorAction SilentlyContinue   # downloaded packages, not needed after the install
-Say "Checking the install"
-& "$Prefix\bin\sim-softcond.cmd" selftest
-if ($LASTEXITCODE -ne 0) { Fail "the self-test failed" }
 $Device = & $Py -c "import torch; print('NVIDIA GPU (CUDA)' if torch.cuda.is_available() else 'CPU')"
 
 Say "sim-softcond $Version is installed."

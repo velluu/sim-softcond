@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1 (2026-11-29)
+
+Installer fixes from the independent check of 0.5.0. The Python package is unchanged apart from its version.
+
+- Windows: a user folder with letters outside ASCII (for example C:\Users\Müller) broke the `sim-softcond` command, which now finds its folder by itself. The double-click uninstaller can delete its own folder. PATH is edited in the registry with its type kept, so entries such as %USERPROFILE%\... stay expandable.
+- macOS and Linux: an install folder given as a relative path is made absolute (the command failed outside that folder). Uninstalling keeps a symlinked shell profile a symlink with its permissions, and leaves no blank line.
+- Both: the self-test runs before FIJI, PATH or the shell profile are changed. An existing folder named `sim-softcond` that is not an install is refused instead of being used.
+
 ## 0.5.0 (2026-11-29)
 
 Installers and a repository. The Python package is unchanged from 0.4.4 apart from its version and description.

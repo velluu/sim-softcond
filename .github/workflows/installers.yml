@@ -1,7 +1,9 @@
 name: installers
 
 # Builds the three downloads and runs each installer on a clean machine of its OS: install (CPU PyTorch), run the
-# program the way the FIJI menu entry calls it, reconstruct with a short weights name, uninstall.
+# program the way the FIJI menu entry calls it, reconstruct with a short weights name, uninstall. Linux and Windows
+# install into a folder whose name has a space, an apostrophe, & and letters outside ASCII; macOS into its default
+# folder (~/Library/Application Support, which has a space).
 on:
   push:
     branches: [main]
@@ -43,9 +45,15 @@ jobs:
         run: |
           mkdir -p "$HOME/Fake Fiji/jars" "$HOME/Fake Fiji/scripts"
           cd dl
-          if [ "$RUNNER_OS" = "macOS" ]; then unzip -q sim-softcond-*-macos.zip && cd sim-softcond-*-macos
-          else tar xzf sim-softcond-*-linux.tar.gz && cd sim-softcond-*-linux; fi
-          bash install.sh --cpu --yes --fiji "$HOME/Fake Fiji"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            unzip -q sim-softcond-*-macos.zip && cd sim-softcond-*-macos
+            bash install.sh --cpu --yes --fiji "$HOME/Fake Fiji"
+            echo "P=$HOME/Library/Application Support/sim-softcond" >> "$GITHUB_ENV"
+          else
+            tar xzf sim-softcond-*-linux.tar.gz && cd sim-softcond-*-linux
+            bash install.sh --cpu --yes --fiji "$HOME/Fake Fiji" --prefix "$HOME/Dr O'Brien & Co | Müller ü"
+            echo "P=$HOME/Dr O'Brien & Co | Müller ü/sim-softcond" >> "$GITHUB_ENV"
+          fi
 
       - name: Install (Windows)
         if: runner.os == 'Windows'
@@ -55,8 +63,10 @@ jobs:
           Set-Location dl
           Expand-Archive (Get-ChildItem sim-softcond-*-windows.zip).FullName -DestinationPath .
           Set-Location (Get-ChildItem -Directory sim-softcond-*-windows).FullName
-          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Cpu -Fiji "$HOME\Fake Fiji"
+          $pre = "$HOME\Dr O'Brien & M" + [char]0x00FC + "ller " + [char]0x00FC
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Cpu -Fiji "$HOME\Fake Fiji" -Prefix $pre
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "P=$pre\sim-softcond`n", (New-Object Text.UTF8Encoding $false))
 
       - name: Run it the way the FIJI menu entry does
         shell: bash
@@ -73,37 +83,46 @@ jobs:
           "$EXE" recon sim.tif -w "$W" -o fiji --tta 1 --error-file fiji_error.txt
           test -f fiji_sr.tif && test ! -f fiji_error.txt
 
-      - name: The terminal command with a short weights name (macOS, Linux)
+      - name: The terminal command with a short weights name, from another folder (macOS, Linux)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then P="$HOME/Library/Application Support/sim-softcond"; else P="$HOME/.local/share/sim-softcond"; fi
-          "$P/bin/sim-softcond" recon sim.tif -w CCPs-b16-robust -o cli --tta 1
+          mkdir -p elsewhere && cd elsewhere
+          "$P/bin/sim-softcond" recon ../sim.tif -w CCPs-b16-robust -o cli --tta 1
           test -f cli_sr.tif
 
-      - name: The terminal command with a short weights name (Windows)
+      - name: The terminal command with a short weights name, from another folder (Windows)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          & "$env:LOCALAPPDATA\sim-softcond\bin\sim-softcond.cmd" recon sim.tif -w CCPs-b16-robust -o cli --tta 1
+          New-Item -ItemType Directory -Force elsewhere | Out-Null; Set-Location elsewhere
+          & "$env:P\bin\sim-softcond.cmd" recon ..\sim.tif -w CCPs-b16-robust -o cli --tta 1
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path cli_sr.tif)) { exit 1 }
-          $p = [Environment]::GetEnvironmentVariable("Path", "User")
-          if (($p -split ";") -notcontains "$env:LOCALAPPDATA\sim-softcond\bin") { Write-Host "bin not on the user PATH"; exit 1 }
+          $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment")
+          $p = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+          if ($key.GetValueKind("Path") -ne [Microsoft.Win32.RegistryValueKind]::ExpandString) { Write-Host "PATH is not REG_EXPAND_SZ"; exit 1 }
+          if (($p -split ";") -notcontains "$env:P\bin") { Write-Host "bin not on the user PATH"; exit 1 }
 
       - name: Uninstall (macOS, Linux)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then P="$HOME/Library/Application Support/sim-softcond"; else P="$HOME/.local/share/sim-softcond"; fi
           bash "$P/uninstall.sh" --yes < /dev/null
           test ! -e "$P" && test ! -e "$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond"
 
-      - name: Uninstall (Windows)
+      - name: Uninstall with the double-click file, from inside the install folder (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          cd /d "%P%"
+          echo. | "%P%\Uninstall sim-softcond.bat" -Yes
+
+      - name: Check the uninstall (Windows)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\sim-softcond\uninstall.ps1" -Yes
-          if (Test-Path "$env:LOCALAPPDATA\sim-softcond") { Write-Host "install folder left"; exit 1 }
+          if (Test-Path "$env:P") { Write-Host "install folder left"; exit 1 }
           if (Test-Path "$HOME\Fake Fiji\scripts\Plugins\SIM_SoftCond") { Write-Host "FIJI entries left"; exit 1 }
-          $p = [Environment]::GetEnvironmentVariable("Path", "User")
-          if (($p -split ";") -contains "$env:LOCALAPPDATA\sim-softcond\bin") { Write-Host "PATH entry left"; exit 1 }
+          $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment")
+          $p = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+          if (($p -split ";") -contains "$env:P\bin") { Write-Host "PATH entry left"; exit 1 }
