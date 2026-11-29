@@ -79,10 +79,16 @@ def cmd_recon(a):
     final = {k: f"{out}_{k}.tif" for k in keys}
     final.update(calibration=f"{out}_calibration.json", warnings=f"{out}_warnings.txt")
     stale = [f"{out}_{k}.tif" for k in IMAGE_RESULTS] + [final["calibration"], final["warnings"]]
-    for name, path in (("input", a.input), ("--save-calibration", a.save_calibration),
-                       ("--load-calibration", a.load_calibration)):
-        if path and os.path.abspath(path) in {os.path.abspath(s) for s in stale}:
-            raise UserError(f"the output prefix {out!r} would overwrite the {name} file {path}: choose another -o")
+    part = {k: v[:-4] + ".partial" + v[-4:] if v.endswith(".tif") else v + ".partial" for k, v in final.items()}
+    # nothing this run writes or deletes may be a file it reads (same file by inode, so case-insensitive file
+    # systems, symlinks and hard links count too)
+    touched = stale + list(part.values())
+    for name, path in (("input", a.input), ("--load-calibration", a.load_calibration),
+                       ("--save-calibration", a.save_calibration)):
+        for w in touched + ([a.save_calibration] if a.save_calibration and name != "--save-calibration" else []):
+            if path and _same_file(path, w):
+                raise UserError(f"{w} would overwrite or delete the {name} file {path}: choose another -o "
+                                "or --save-calibration")
     override = dict(pixel_size_um=a.pixel_size, wavelength_um=a.wavelength, na=a.na)
     if a.pixel_size and abs(a.pixel_size - phys["pixel_size_um"]) / phys["pixel_size_um"] > 0.05:
         print(f"WARNING: pixel size {a.pixel_size} um differs from the training data "
@@ -118,14 +124,14 @@ def cmd_recon(a):
     # memory on long time-lapses) and get their final names only when the whole run succeeded, <out>_sr.tif last.
     # Results an earlier run left under this prefix are removed first, so a failed run never leaves a result that
     # looks complete. A skipped acquisition stays a zero frame so the time axis keeps its length.
-    part = {k: v[:-4] + ".partial" + v[-4:] if v.endswith(".tif") else v + ".partial" for k, v in final.items()}
     for path in stale:
-        if os.path.lexists(path):
-            try:
-                os.remove(path)
-            except OSError as e:
-                raise UserError(f"cannot remove the earlier result {path} ({e.strerror}): close it or choose "
-                                "another -o") from e
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass                                   # not there, or removed by someone else meanwhile
+        except OSError as e:
+            raise UserError(f"cannot remove the earlier result {path} ({e.strerror}): close it or choose "
+                            "another -o") from e
     files = {k: open_tiff_series(part[k], n_acq, (2 * h, 2 * w), px / 2) for k in keys}
     calibs, shared, warns, times, skipped, first_skip, done = [None] * n_acq, None, [], [], [], None, 0
     t0 = time.time()
@@ -170,8 +176,10 @@ def cmd_recon(a):
                            calibration_mode=cal_mode, physics=phys, warnings=warns, skipped=skipped,
                            ms_per_acquisition=dict(first=1000 * times[0],
                                                    median_after_first=1000 * float(np.median(steady))),
-                           # one record per acquisition (null if skipped), or the one shared calibration
-                           **(dict(acquisitions=calibs) if proc is None else dict(calibration=shared))), fh, indent=1)
+                           # one record per acquisition (null if skipped), or the one shared record when a
+                           # calibration is reused (the v0.3 layout)
+                           shared_calibration=proc is not None,
+                           acquisitions=calibs if proc is None else [shared]), fh, indent=1)
         with open(part["warnings"], "w") as fh:
             fh.write("\n".join(warns) + ("\n" if warns else ""))
         ok = True
@@ -200,19 +208,34 @@ def cmd_recon(a):
 def _publish(part, final):
     """Give every result its final name, <out>_sr.tif last. If a rename fails, the ones already done are moved back,
     so the folder never holds a mix of new and missing results."""
-    done = []
+    done, failed = [], None
     try:
         for k in [k for k in final if k != "sr"] + ["sr"]:
+            failed = k
             os.replace(part[k], final[k])
             done.append(k)
     except OSError as e:
+        stuck = []
         for k in done:
             try:
                 os.replace(final[k], part[k])
             except OSError:
-                pass
-        raise UserError(f"could not give {final[k]} its name ({e.strerror}), the results are kept as "
-                        f"{part['sr']} and the other .partial files") from e
+                stuck.append(final[k])
+        msg = f"could not give {final[failed]} its name ({e.strerror}), the results are kept as .partial files"
+        if stuck:
+            msg += f", except {', '.join(stuck)}, which could not be moved back"
+        raise UserError(msg) from e
+
+
+def _same_file(a, b):
+    """True if the two paths name one file: the same inode when both exist (case-insensitive file systems, links),
+    else the same normalised absolute path."""
+    try:
+        if os.path.exists(a) and os.path.exists(b):
+            return os.path.samefile(a, b)
+    except OSError:
+        pass
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
 def _remove(path):

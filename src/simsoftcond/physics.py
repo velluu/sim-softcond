@@ -175,7 +175,8 @@ def calibration_state(p, physics, source=""):
 def _usable(acq):
     """check_stack's verdict on one acquisition (the single definition of a usable acquisition)."""
     try:
-        check_stack(np.asarray(acq), acq.shape[0])
+        acq = np.asarray(acq, dtype=np.float32)                       # judged as it will be used
+        check_stack(acq, acq.shape[0])
         return True
     except ValueError:
         return False
@@ -265,8 +266,10 @@ def processor_from_state(state, acqs, physics):
     rebuilt from the saved values on the first usable acquisition, so blank or NaN acquisitions do no harm."""
     _check_state(state, physics)
     frames = physics["angles"] * physics["phases"]
-    if np.ndim(acqs) == 4:
-        check_frame_shape(np.shape(acqs)[1:], frames)                 # the real reason before "no usable acquisition"
+    if not isinstance(acqs, np.ndarray):
+        acqs = np.asarray(acqs)
+    if acqs.ndim == 4:
+        check_frame_shape(acqs.shape[1:], frames)                     # the real reason before "no usable acquisition"
         acqs = acqs[first_usable(acqs)]
     acq = np.asarray(acqs, dtype=np.float32)                          # converts one acquisition, not the series
     check_stack(acq, frames)

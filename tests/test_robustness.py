@@ -341,7 +341,7 @@ def test_reused_calibration_records_line_up_with_acquisitions(tmp_path):
     f = _series(tmp_path, blank=(1,))
     assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration"]) == 0
     c = json.load(open(o + "_calibration.json"))
-    assert c["skipped"] == [1] and c["calibration"]["angles"]          # one shared record, skipped ones listed
+    assert c["skipped"] == [1] and c["shared_calibration"] and len(c["acquisitions"]) == 1
 
 
 @pytest.mark.parametrize("field,value", [("na", None), ("ampl", [0.0, 0.0, 0.0])])
@@ -408,7 +408,7 @@ def test_output_prefix_never_overwrites_the_input_or_a_calibration_file(tmp_path
     cal = o + "_calibration.json"
     assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration",
                      "--save-calibration", cal]) == 2
-    assert "would overwrite the --save-calibration file" in capsys.readouterr().err and not os.path.exists(cal)
+    assert "would overwrite or delete the --save-calibration file" in capsys.readouterr().err and not os.path.exists(cal)
     src = str(tmp_path / "x_sr.tif")
     os.replace(f, src)
     assert cli.main(["recon", src, "-w", w, "-o", str(tmp_path / "x"), "--tta", "1", "--device", "cpu"]) == 2
@@ -433,7 +433,9 @@ def test_a_failed_rename_leaves_no_mix_of_results(tmp_path, monkeypatch):
             raise PermissionError(13, "Permission denied")
         return real(src, dst)
     monkeypatch.setattr(os, "replace", flaky)
-    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu"]) == 2
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--error-file", str(tmp_path / "e.txt"), "--tta", "1",
+                     "--device", "cpu"]) == 2
+    assert "could not give " + o + "_sr.tif its name" in open(tmp_path / "e.txt").read()
     finals = [p for p in os.listdir(tmp_path) if p.startswith("o_") and ".partial" not in p]
     assert finals == [], finals
     assert os.path.exists(o + "_sr.partial.tif")
@@ -445,7 +447,8 @@ def test_shared_calibration_is_stored_once(tmp_path):
     f = _series(tmp_path, blank=(1,))
     assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration"]) == 0
     c = json.load(open(o + "_calibration.json"))
-    assert "acquisitions" not in c and c["calibration"]["angles"] and c["skipped"] == [1]
+    assert c["shared_calibration"] and len(c["acquisitions"]) == 1 and c["acquisitions"][0]["angles"]
+    assert c["skipped"] == [1]
 
 
 def test_calibration_state_accepts_numpy_numbers_and_refuses_bools():
@@ -465,3 +468,39 @@ def test_api_reports_small_frames_as_small():
     phys = dict(pixel_size_um=P.RAW_PX_UM, na=P.TRAIN_NA, n=P.TRAIN_N, wavelength_um=P.TRAIN_LAM_UM, angles=3, phases=3)
     with pytest.raises(ValueError, match="48 x 48 px"):
         P.calibrate_series(raw, phys)
+
+
+# sixth review (2026-11-29 10:51)
+
+def test_partial_names_and_save_calibration_never_overwrite_the_input(tmp_path, capsys):
+    import os
+    w, f = _weights(tmp_path), _series(tmp_path)
+    src = str(tmp_path / "cell_sr.partial.tif")
+    os.replace(f, src)
+    size = os.path.getsize(src)
+    assert cli.main(["recon", src, "-w", w, "-o", str(tmp_path / "cell"), "--tta", "1", "--device", "cpu"]) == 2
+    assert os.path.getsize(src) == size
+    assert cli.main(["recon", src, "-w", w, "-o", str(tmp_path / "z"), "--tta", "1", "--device", "cpu",
+                     "--reuse-calibration", "--save-calibration", src]) == 2
+    assert os.path.getsize(src) == size and "would overwrite or delete the input" in capsys.readouterr().err
+
+
+def test_a_result_removed_by_someone_else_meanwhile_is_not_an_error(tmp_path, monkeypatch):
+    import os
+    w, f, o = _weights(tmp_path), _series(tmp_path), str(tmp_path / "o")
+    real = os.remove
+
+    def gone(path):
+        if path.endswith("_wiener.tif"):
+            raise FileNotFoundError(2, "No such file or directory")
+        return real(path)
+    monkeypatch.setattr(os, "remove", gone)
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu"]) == 0
+
+
+def test_processor_from_state_takes_a_series_as_lists():
+    raw, _ = simulate_sim(make_object(256, seed=13), seed=13)
+    raw = np.asarray(raw, np.float32)
+    phys = dict(pixel_size_um=P.RAW_PX_UM, na=P.TRAIN_NA, n=P.TRAIN_N, wavelength_um=P.TRAIN_LAM_UM, angles=3, phases=3)
+    _, state, _ = P.calibrate_series(raw, phys)
+    P.processor_from_state(state, np.stack([np.zeros_like(raw), raw]).tolist(), phys)
