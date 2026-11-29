@@ -54,6 +54,12 @@ def check_optics(physics):
             if k != "na" and isinstance(v, numbers.Real) and np.isfinite(v) and lo <= v / 1000 <= hi:
                 msg += f". Did you mean {v / 1000:g}?"
             raise ValueError(msg)
+    px, na, lam = (physics.get(k) for k in ("pixel_size_um", "na", "wavelength_um"))
+    if px and na and lam and px > lam / (2 * na):
+        # the pattern's carrier lies near the resolution limit: raw frames sampled coarser cannot hold it
+        raise ValueError(f"pixel size {px} um is coarser than the optical resolution (wavelength / (2 NA) = "
+                         f"{lam / (2 * na):.3f} um): raw SIM frames are sampled finer than that, check the pixel size "
+                         "(at the sample, in um), NA and wavelength")
 
 
 def merge_physics(base, override=None):
@@ -187,7 +193,8 @@ def wiener_from_processor(p, stack):
     h, w = stack.shape[1:]
     if rec.shape != (2 * h, 2 * w) or not np.isfinite(rec).all():
         # a property of this acquisition (for example a near-empty frame), so a ValueError: a series skips it
-        raise ValueError(f"the Wiener image of this acquisition is not finite or not {2 * h} x {2 * w}")
+        raise ValueError(f"the Wiener image of this acquisition is not finite or not {2 * h} x {2 * w} (check the "
+                         "pixel size, NA, wavelength and frame order)")
     return rec, used
 
 
@@ -441,8 +448,9 @@ def calibration_warnings(rep):
         w.append(f"pattern angles {', '.join(f'{x % 180:.1f}' for x in sorted(angs, key=lambda x: x % 180))} deg "
                  f"are not evenly spaced ({180 / len(angs):.0f} deg apart, off by {err:.1f} deg): the calibration "
                  "probably found the sample's own structure instead of the illumination pattern, so the Wiener "
-                 "image is wrong. Calibrate on a full bright field (crop after reconstruction, or reuse a "
-                 "calibration with --load-calibration). Ignore this if your pattern angles are not evenly spaced")
+                 "image is wrong. Use a calibration from a field where the pattern is found: in a time-lapse "
+                 "--reuse-calibration (the brightest acquisition), for a crop reconstruct the full frame and crop "
+                 "the result. Ignore this if your pattern angles are not evenly spaced")
     fs = [a["carrier_cyc_per_um"] for a in rep["angles"]]
     if max(fs) > 0 and (max(fs) - min(fs)) / max(fs) > CARRIER_SPREAD_TOL:
         w.append(f"carrier magnitudes differ by more than {100 * CARRIER_SPREAD_TOL:.0f} % across angles "

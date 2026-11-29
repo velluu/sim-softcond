@@ -19,8 +19,15 @@ def read_any(path):
             import mrcfile
         except ImportError as e:
             raise ImportError("reading .mrc needs: pip install mrcfile") from e
-        with mrcfile.open(path, permissive=True) as m:
-            a = np.array(m.data)
+        import warnings
+        # permissive mode reads BioSR's files, whose headers mrcfile calls "not an MRC file, or file is corrupt"
+        # (4 RuntimeWarning lines). The data are checked downstream (frame count, size, NaN, blank)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            with mrcfile.open(path, permissive=True) as m:
+                a = np.array(m.data)
+        if a.ndim < 2:
+            raise ValueError(f"{path}: mrcfile could read no image data from it")
     elif ext == ".npy":
         a = np.load(path)
     else:

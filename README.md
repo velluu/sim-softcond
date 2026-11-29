@@ -8,7 +8,7 @@ It runs from the command line, from Python or from FIJI. It reads raw TIFF or MR
 
 | item | what it is |
 |---|---|
-| `sim_softcond-0.4.1-py3-none-any.whl` | the Python package and the `sim-softcond` command |
+| `sim_softcond-0.4.2-py3-none-any.whl` | the Python package and the `sim-softcond` command |
 | `weights/` | 12 trained networks (4 structures x 3 variants) and `SHA256SUMS` |
 | `fiji/SIM_SoftCond.ijm` | FIJI macro: reconstruct the open stack or a file |
 | `fiji/SIM_SoftCond_Calibrate.ijm` | FIJI macro: adapt the weights to your microscope |
@@ -23,7 +23,7 @@ It runs from the command line, from Python or from FIJI. It reads raw TIFF or MR
 
 ## Install
 
-0. Open a terminal in this folder (`cd sim-softcond-0.4.1`) and check that the download is complete:
+0. Open a terminal in this folder (`cd sim-softcond-0.4.2`) and check that the download is complete:
 
    ```bash
    sha256sum -c SHA256SUMS.release        # every line ends in OK
@@ -33,7 +33,7 @@ It runs from the command line, from Python or from FIJI. It reads raw TIFF or MR
 2. Install the package (add `[mrc]` to read `.mrc` files):
 
    ```bash
-   pip install "sim_softcond-0.4.1-py3-none-any.whl[mrc]"
+   pip install "sim_softcond-0.4.2-py3-none-any.whl[mrc]"
    ```
 
 3. Check the install. It simulates an acquisition, needs no data and prints `SELFTEST PASS`:
@@ -70,15 +70,17 @@ If a GPU run stops with a cuDNN or CUDA error, the PyTorch build does not match 
    sim-softcond recon raw.tif --weights F-actin-b16-robust -o cell1
    ```
 
-3. Open `cell1_sr.tif` in FIJI. The pixel size is set, so scale bars work.
-4. Read `cell1_warnings.txt`. Warnings about low modulation, pattern angles that are not evenly spaced or carriers that differ across angles mean the Wiener calibration is unreliable for that acquisition. Acquisitions are numbered from 1, as FIJI numbers the frames of `cell1_sr.tif`.
+3. Open `cell1_sr.tif` in FIJI. Its pixel size is half the raw pixel size given with `--pixel-size` (default: the training value, 0.0626 um). The raw file's own pixel size is not read, so pass `--pixel-size` for correct scale bars.
+4. Read `cell1_warnings.txt`. Warnings about low modulation, pattern angles that are not evenly spaced or carriers that differ across angles mean the Wiener calibration is unreliable for that acquisition. Acquisitions are numbered from 1, as FIJI numbers the frames of `cell1_sr.tif`. On a time-lapse, rerun with `--reuse-calibration`: the calibration of the brightest acquisition is then used for all of them (on the BioTISR time-lapse of the tests this removed every warning).
 
 ### Crops
 
-The Wiener step finds the illumination pattern from the frames themselves, and it needs the full field to do so. On BioTISR test data (CCPs, 512 x 512 px frames) it found the pattern on every full frame with enough signal, but on crops of 64 to 384 px of those same frames in only 4 of 48 tries: it locked onto the sample's own structure instead. The tool warns when this happens (pattern angles not evenly spaced: in that test it flagged all 122 wrong calibrations and none of the 8 right ones). So:
+The Wiener step finds the illumination pattern from the frames themselves, and it needs the full field to do so.
 
-- reconstruct the full frame and crop the result, or
-- if your camera records a small region, calibrate once on a bright acquisition of that region (`--save-calibration`) and reuse it (`--load-calibration`, same frame size).
+- On BioTISR test data (CCPs, 512 x 512 px frames) it found the pattern on every full frame with enough signal, but on crops of 64 to 384 px of those same frames in only 4 of 48 tries: it locked onto the sample's own structure instead. The tool warns when this happens (pattern angles not evenly spaced). In that test it flagged all 122 wrong calibrations and none of the 8 right ones.
+- On BioSR test cells (72 acquisitions per setting), a crop reconstructed on its own scored 1.3 to 1.8 dB below the same region cut from the full-frame reconstruction at 128 px, and 0.4 dB below at 256 px. The crop was worse in 67 to 71 of the 72.
+
+So reconstruct the full frame and crop the result. If your camera records only a small region, calibrate once on a bright, dense sample recorded with the same region and settings (for example a bead layer), keep that calibration only if its `_warnings.txt` has no pattern-angle warning, and reuse it with `--load-calibration` (frames of the same size). This route is not tested on a real microscope yet.
 
 ## Command line
 
@@ -117,7 +119,7 @@ The weights were trained on BioSR (one microscope). On another microscope, calib
    sim-softcond recon cell01.tif --weights ccps-mymicroscope.pt
    ```
 
-4. `calibrate` prints how well the network fits your reference fields before and after (lower is better) and warns if it did not improve. That is the fit to the training fields, not a test: check the new weights on a field that is not in the pairs folder before using them.
+4. `calibrate` prints how well the network fits your reference fields before and after (lower is better), warns if it did not improve, and prints the Wiener-calibration warnings of each raw stack (a stack with such a warning trains on a wrong Wiener image: replace it or leave it out). The fit is measured on the fields in the pairs folder, so it is not a test: before using the new weights, reconstruct a field that is not in the folder with the old and the new weights and compare both with its reference.
 
 Use at least 2 fields: on a second microscope (BioTISR) 2 fields gave +0.54 to +0.83 dB, while a single field lost 0.98 dB in one of three tries. The network also learns the reference's background and texture, so a reference with reconstruction artefacts passes them on.
 
@@ -145,6 +147,7 @@ model, meta = load_weights("weights/biosr-F-actin-unet-w2-b16-robust.pt", device
 acqs = split_acquisitions(read_any("timelapse.tif"))            # (T, 9, H, W), acqs[0] is acquisition 1
 
 one = reconstruct(acqs[0], model, meta, tta=8, device=dev)      # sr, wiener, tta_std, departure, calibration
+print(one["calibration"]["warnings"])                           # the API prints nothing, the warnings are here
 
 proc, state, k = calibrate_series(acqs, meta["physics"])        # time-lapse: calibrate once on the brightest, acqs[k]
 frames = [reconstruct(a, model, meta, tta=1, device=dev, calibration=proc, diagnostics=False)["sr"] for a in acqs]
@@ -167,7 +170,7 @@ From this folder, after the install:
 
 ```bash
 pip install pytest
-pytest tests        # 96 tests, the 7 GPU tests are skipped without CUDA
+pytest tests        # 103 tests, the 7 GPU tests are skipped without CUDA
 ```
 
 ## Licence

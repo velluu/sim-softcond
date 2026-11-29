@@ -52,8 +52,9 @@ def training_loss(pred, target, _l1=WeightedL1(5.0), _ffl=LogFocalFrequencyLoss(
     return _l1(pred, target) + 5.0 * _ffl(pred, target)
 
 
-def prepare_pair(stack, reference, meta, physics=None):
-    """One raw acquisition (9, H, W) and its high-SNR reference (2H, 2W) -> (x (10, H, W), y (1, 2H, 2W))."""
+def prepare_pair(stack, reference, meta, physics=None, with_report=False):
+    """One raw acquisition (9, H, W) and its high-SNR reference (2H, 2W) -> (x (10, H, W), y (1, 2H, 2W)), and the
+    Wiener calibration report of the stack as a third item when with_report."""
     phys = merge_physics(meta["physics"], physics)
     stack = np.asarray(stack, dtype=np.float32)
     check_stack(stack, phys["angles"] * phys["phases"])
@@ -61,8 +62,9 @@ def prepare_pair(stack, reference, meta, physics=None):
     if ref.shape != (2 * stack.shape[1], 2 * stack.shape[2]):
         raise ValueError(f"reference {ref.shape} must be twice the raw frame size {stack.shape[1:]}")
     raw = normalize(stack).astype(np.float32)
-    w, _ = wiener_sim(raw, **processor_kwargs(phys))
-    return build_input(raw, w), normalize(ref).astype(np.float32)[None]
+    w, rep = wiener_sim(raw, **processor_kwargs(phys))
+    x, y = build_input(raw, w), normalize(ref).astype(np.float32)[None]
+    return (x, y, rep) if with_report else (x, y)
 
 
 def _d4(t, k, flip):

@@ -249,3 +249,68 @@ def test_every_warning_reaches_the_warnings_file(tmp_path):
     text = open(o + "_warnings.txt").read()
     assert "pixel size 0.08 um differs" in text and "was made with pixel_size_um" in text
     assert json.load(open(o + "_calibration.json"))["warnings"] == text.strip().splitlines()
+
+
+# 0.4.2: the second acceptance round
+
+def test_a_pixel_coarser_than_the_resolution_is_one_line(tmp_path, capsys):
+    w, f = _weights(tmp_path), _raw(tmp_path, n=1, size=128)
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--device", "cpu", "--pixel-size", "0.65"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "coarser than the optical resolution" in err
+
+
+def test_calibrate_on_without_reuse_is_refused(tmp_path, capsys):
+    w, f = _weights(tmp_path), _raw(tmp_path, n=2, size=128)
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--device", "cpu", "--calibrate-on", "1"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "--reuse-calibration" in err
+    assert not os.path.exists(str(tmp_path / "o_sr.tif"))
+
+
+def test_a_missing_calibration_file_is_one_line(tmp_path, capsys):
+    w, f = _weights(tmp_path), _raw(tmp_path, n=1, size=128)
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--device", "cpu",
+                     "--load-calibration", str(tmp_path / "none.json")]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "no such calibration file" in err and "Errno" not in err
+
+
+def test_calibrate_prints_the_calibration_warnings_of_its_stacks(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(P, "calibration_warnings", lambda rep: ["pattern angles 1, 2, 3 deg are not evenly spaced"])
+    w = _weights(tmp_path)
+    d = _pairs(tmp_path, w)
+    assert cli.main(["calibrate", d, "-w", w, "-o", str(tmp_path / "m.pt"), "--steps", "1", "--device", "cpu"]) == 0
+    out = capsys.readouterr().out                                     # stdout: FIJI shows it
+    assert "WARNING f3_raw.tif acquisition 1: pattern angles" in out and "WARNING f4_raw.tif acquisition 1" in out
+
+
+def test_calibrate_warns_about_a_single_field(tmp_path, capsys):
+    w = _weights(tmp_path)
+    d = _pairs(tmp_path, w)
+    for f in ("f4_raw.tif", "f4_ref.tif"):
+        os.remove(os.path.join(d, f))
+    assert cli.main(["calibrate", d, "-w", w, "-o", str(tmp_path / "m.pt"), "--steps", "1", "--device", "cpu"]) == 0
+    assert "one field only" in capsys.readouterr().out
+
+
+def test_an_mrc_with_a_nonstandard_header_reads_without_warnings(tmp_path):
+    import warnings
+    mrcfile = pytest.importorskip("mrcfile")
+    from simsoftcond.io import read_any
+    f = str(tmp_path / "x.mrc")
+    data = np.arange(9 * 64 * 64, dtype=np.float32).reshape(9, 64, 64)
+    mrcfile.new(f, data=data).close()
+    with open(f, "r+b") as fh:                     # break the MAP identifier, as in BioSR's files
+        fh.seek(208)
+        fh.write(b"XXXX")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        a = read_any(f)
+    assert a.shape == (9, 64, 64) and np.array_equal(a, data)
+
+
+def test_the_uneven_angle_warning_points_to_the_remedies():
+    rep = dict(angles=[dict(angle_deg=a, carrier_cyc_per_um=4.0, modulation=0.3) for a in (137.5, 19.8, 60.9)])
+    w = [x for x in P.calibration_warnings(rep) if "not evenly spaced" in x][0]
+    assert "--reuse-calibration" in w and "reconstruct the full frame" in w and "--load-calibration" not in w

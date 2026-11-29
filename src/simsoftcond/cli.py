@@ -63,6 +63,10 @@ def _read_calibration(path):
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise UserError(f"{path} is not a sim-softcond calibration file (not JSON text: give the .json file "
                         "--save-calibration wrote)") from None
+    except FileNotFoundError:
+        raise UserError(f"no such calibration file: {path}") from None
+    except IsADirectoryError:
+        raise UserError(f"{path} is a folder: give the .json file --save-calibration wrote") from None
 
 
 def _weight_names(w):
@@ -99,6 +103,9 @@ def cmd_recon(a):
     from .model import load_weights
     from .physics import calibrate_series, check_frame_shape, merge_physics, processor_from_state
     dev = _device(a.device)
+    if a.calibrate_on != "brightest" and not (a.reuse_calibration or a.save_calibration):
+        raise UserError("--calibrate-on needs --reuse-calibration or --save-calibration (without them every "
+                        "acquisition is calibrated on its own frames)")
     out = a.output or os.path.splitext(a.input)[0] + "_softcond"
     _check_folder(out, "the results (-o)")
     for opt, path in (("--save-calibration", a.save_calibration), ("--error-file", a.error_file)):
@@ -332,12 +339,17 @@ def cmd_calibrate(a):
         ref = read_any(rp)
         fields += 1
         for f in raws:
-            for st in split_acquisitions(read_any(f), frames=phys["angles"] * phys["phases"], order=a.order,
-                                         angles=phys["angles"], phases=phys["phases"]):
-                pairs.append(prepare_pair(st, ref, meta, physics=override))
+            for t, st in enumerate(split_acquisitions(read_any(f), frames=phys["angles"] * phys["phases"],
+                                                      order=a.order, angles=phys["angles"], phases=phys["phases"])):
+                x, y, rep = prepare_pair(st, ref, meta, physics=override, with_report=True)
+                pairs.append((x, y))
+                for wn in rep["warnings"]:          # stdout: the FIJI macro shows calibrate's stdout
+                    print(f"WARNING {os.path.basename(f)} acquisition {t + 1}: {wn}")
     if not pairs:
         raise UserError(f"no <field>_raw*.tif next to any reference in {a.pairs}")
     print(f"{fields} field(s), {len(pairs)} raw stack(s), fine-tuning {a.steps} steps on {dev}")
+    if fields < 2:
+        print("WARNING one field only: on BioTISR a single field lost 0.98 dB in one of three tries, use 2 to 10")
     t0 = time.time()
     fit0 = fit_loss(model, pairs, device=dev)
     net, hist, _ = finetune(model, pairs, steps=a.steps, lr=a.lr, device=dev, seed=a.seed,
@@ -359,8 +371,8 @@ def cmd_calibrate(a):
         # stdout, not stderr: the FIJI macro shows calibrate's stdout (exec returns stdout only)
         print(f"WARNING the new weights fit your fields no better than {meta['name']}: use more steps or more "
               "fields, or keep the original weights")
-    print("This is the fit to the fields the weights were trained on, not a test. Check the new weights on a "
-          "field that is not in the pairs folder.")
+    print("This is the fit to the fields in your pairs folder, not a test. Check the new weights on a field that is "
+          "not in the folder: reconstruct it with the old and the new weights and compare both with its reference.")
 
 
 def cmd_info(a):

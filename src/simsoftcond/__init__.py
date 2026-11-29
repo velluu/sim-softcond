@@ -1,5 +1,5 @@
 """sim-softcond: soft physics-conditioned deep-learning reconstruction for 2D-SIM."""
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 from .infer import reconstruct  # noqa: F401,E402
 from .io import read_any, split_acquisitions, write_tiff  # noqa: F401,E402
