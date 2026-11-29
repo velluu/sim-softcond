@@ -142,7 +142,7 @@ For a Python environment you manage yourself. The release page has the wheel and
 2. Install the package (add `[mrc]` to read `.mrc` files):
 
    ```bash
-   pip install "sim_softcond-0.5.0-py3-none-any.whl[mrc]"        # Windows: py -m pip install "..."
+   pip install "sim_softcond-0.5.5-py3-none-any.whl[mrc]"        # the wheel from the release page; Windows: py -m pip install "..."
    ```
 
 3. Check the install. It simulates an acquisition, needs no data and prints `SELFTEST PASS`:
@@ -166,8 +166,11 @@ If a GPU run stops with a cuDNN or CUDA error, the PyTorch build does not match 
 - Install folder names: on macOS and Linux a path containing " $ ` or \ is refused, on Windows one containing [ or ]. Avoid ! as well: the commands the installer prints then fail when pasted into bash or zsh. A comma makes the uv download step print a harmless "sed" message.
 - Linux: FIJI needs a UTF-8 locale (the desktop default) to use an install folder with letters outside ASCII.
 - The downloads are not signed (macOS: Open Anyway in System Settings > Privacy & Security; Windows: More info > Run anyway). Intel Macs are not supported: PyTorch 2.4 and newer is not built for them.
+- A FIJI you cannot write into (one an administrator installed) gets no menu entries; the installer says so. Install FIJI in your own folders, or ask the administrator to run the add-to-FIJI command above.
+- The dependencies have minimum versions, not fixed ones: a later install gets newer PyTorch, NumPy and matplotlib than the tested ones.
 - Uninstalling leaves matplotlib's font cache and settings folders (shared with other programs) and, with --prefix, a parent folder the installer created.
-- Tested on every change: Linux, macOS (Apple Silicon) and Windows Server with CPU PyTorch (GitHub Actions), and the FIJI menu entries in a real FIJI on Linux. Not yet tested: a Windows 10 or 11 desktop, the double-click on a Mac with Gatekeeper, a GPU on macOS or Windows.
+- Linux: with XDG_DATA_HOME set, the default install folder is $XDG_DATA_HOME/sim-softcond. macOS with bash as the login shell: the PATH line goes into ~/.bashrc, which Terminal does not read; run the command by its full path or add the line to ~/.bash_profile.
+- Tested on every change (GitHub Actions): install, run and uninstall on Linux, macOS (Apple Silicon) and Windows Server with CPU PyTorch. Tested by hand: the FIJI menu entries in a real FIJI 2.x on Linux (headless; the entries are unchanged since 0.5.1). Not yet tested: a Windows 10 or 11 desktop, the double-click on a Mac with Gatekeeper, a GPU on macOS or Windows.
 
 ## Tests
 

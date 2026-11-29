@@ -59,8 +59,9 @@ Install
   3. Restart FIJI. The tool is in Plugins > SIM SoftCond.
 
 It installs into %LOCALAPPDATA%\sim-softcond and adds that folder's bin to your user PATH. Outside that
-folder it also changes the FIJI menu folder and matplotlib's font cache (%USERPROFILE%\.matplotlib,
-shared with other programs, left in place by the uninstaller).
+folder it also changes the FIJI menu folder and matplotlib's font cache (%LOCALAPPDATA%\matplotlib,
+or %USERPROFILE%\.matplotlib if that folder already exists; shared with other programs, left in
+place by the uninstaller).
 Remove it with "Uninstall sim-softcond.bat" in that folder.
 EOF
     ;;

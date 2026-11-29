@@ -1,10 +1,18 @@
 # Changelog
 
+## 0.5.5 (2026-11-29)
+
+Documentation fixes from the independent check of 0.5.4. The installers' code and the Python package are unchanged apart from the version.
+
+- The Windows README gives the folder matplotlib 3.11 really uses for its font cache: %LOCALAPPDATA%\matplotlib, or %USERPROFILE%\.matplotlib when that folder already exists (0.5.4 gave only the second).
+- docs/guide.md: the pip step names the current wheel (it named 0.5.0), and a test keeps it equal to the package version. The known limits add a FIJI installed by an administrator, unpinned dependencies, XDG_DATA_HOME on Linux and bash as the login shell on macOS, and separate what CI tests on every change from the real-FIJI runs done by hand.
+- install.sh's help names the matplotlib folders per system.
+
 ## 0.5.4 (2026-11-29)
 
 Documentation fixes from the independent check of 0.5.3. The installers' code and the Python package are unchanged apart from the version.
 
-- The Windows README in the download names matplotlib's font cache (%USERPROFILE%\.matplotlib), which the uninstaller leaves; the Linux one also names ~/.config/matplotlib. 0.5.3's notes said all the READMEs named it.
+- The Windows README in the download names matplotlib's font cache, which the uninstaller leaves (the folder it gave was wrong for matplotlib 3.11, corrected in 0.5.5); the Linux one also names ~/.config/matplotlib. 0.5.3's notes said all the READMEs named it.
 - docs/guide.md gives the command to add the FIJI menu later per system, each working as typed: the full path on macOS and Linux (the short name needs the shell-profile line), and on Windows the PowerShell form with $env:LOCALAPPDATA (0.5.3 gave %LOCALAPPDATA%, which only Command Prompt expands).
 - docs/guide.md has a "Known limits of the installers" section: refused folder-name characters, the Linux UTF-8 locale for FIJI, unsigned downloads, Intel Macs, what uninstalling leaves, and what is and is not tested.
 

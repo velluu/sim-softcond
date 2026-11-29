@@ -5,7 +5,7 @@
 # else the CPU build; on a Mac it runs on the CPU), sim-softcond, the published weights, a `sim-softcond` command
 # and, when FIJI is found, the menu entries Plugins > SIM SoftCond. Nothing outside that folder is changed except
 # the FIJI menu folder, if you agree one line in your shell profile, and matplotlib's font cache (shared with other
-# programs, in ~/.cache or ~/.matplotlib). Needs internet: Python and PyTorch are
+# programs: ~/.cache/matplotlib and ~/.config/matplotlib on Linux, ~/.matplotlib on macOS). Needs internet: Python and PyTorch are
 # downloaded during the install.
 #
 #   bash install.sh                      install, ask before changing the shell profile
