@@ -188,3 +188,4 @@ jobs:
           Write-Host $out
           if ($code -ne 1 -or $out -notmatch "cannot be installed into a folder") { Write-Host "[ ] not refused"; exit 1 }
           if (Test-Path -LiteralPath "$HOME\lab [2026]") { Write-Host "the refused folder was created"; exit 1 }
+          exit 0   # the runner otherwise exits with the refused install's expected code 1
