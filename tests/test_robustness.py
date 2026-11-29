@@ -317,3 +317,83 @@ def test_calibration_records_line_up_with_acquisitions(tmp_path):
     c = json.load(open(o + "_calibration.json"))
     assert len(c["acquisitions"]) == 3 and c["acquisitions"][1] is None and c["skipped"] == [1]
     assert c["acquisitions"][0]["angles"] and c["acquisitions"][2]["angles"]
+
+
+# fourth review (2026-11-29 10:41)
+
+def test_a_failed_run_removes_results_an_earlier_run_left(tmp_path):
+    import os
+    import tifffile
+    w, o = _weights(tmp_path), str(tmp_path / "o")
+    good = _series(tmp_path)
+    assert cli.main(["recon", good, "-w", w, "-o", o, "--tta", "1", "--device", "cpu"]) == 0
+    assert os.path.exists(o + "_sr.tif") and os.path.exists(o + "_calibration.json")
+    bad = str(tmp_path / "blank.tif")
+    tifffile.imwrite(bad, np.zeros((9, 128, 128), np.uint16))
+    assert cli.main(["recon", bad, "-w", w, "-o", o, "--tta", "1", "--device", "cpu"]) == 2
+    left = sorted(p for p in os.listdir(tmp_path) if p.startswith("o_"))
+    assert left == [], left
+
+
+def test_reused_calibration_records_line_up_with_acquisitions(tmp_path):
+    import json
+    w, o = _weights(tmp_path), str(tmp_path / "o")
+    f = _series(tmp_path, blank=(1,))
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration"]) == 0
+    c = json.load(open(o + "_calibration.json"))
+    assert len(c["acquisitions"]) == 3 and c["acquisitions"][1] is None and c["acquisitions"][0] == c["acquisitions"][2]
+
+
+@pytest.mark.parametrize("field,value", [("na", None), ("ampl", [0.0, 0.0, 0.0])])
+def test_calibration_file_values_are_checked(tmp_path, capsys, field, value):
+    import json
+    w, f, cal = _weights(tmp_path), _series(tmp_path), str(tmp_path / "cal.json")
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "a"), "--tta", "1", "--device", "cpu",
+                     "--save-calibration", cal]) == 0
+    s = json.load(open(cal))
+    if field == "na":
+        s["physics"]["na"] = value
+    else:
+        s[field] = value
+    json.dump(s, open(cal, "w"))
+    capsys.readouterr()
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "b"), "--device", "cpu", "--load-calibration", cal]) == 2
+    assert "not a valid sim-softcond calibration file" in capsys.readouterr().err
+
+
+def test_abbreviated_options_are_refused(tmp_path):
+    with pytest.raises(SystemExit):
+        cli.main(["recon", "x.tif", "-w", "w.pt", "--error=e.txt"])
+
+
+def test_calibrate_leaves_no_unverified_weights(tmp_path, monkeypatch):
+    import os
+    import tifffile
+    import simsoftcond.model as M
+    w = _weights(tmp_path)
+    pairs = tmp_path / "pairs"
+    pairs.mkdir()
+    raw, _ = simulate_sim(make_object(256, seed=40), seed=40)
+    tifffile.imwrite(str(pairs / "f_raw.tif"), np.asarray(raw, np.float32))
+    tifffile.imwrite(str(pairs / "f_ref.tif"), make_object(256, seed=40).astype(np.float32))
+    real = M.load_weights
+
+    def check_fails(path, *a, **k):
+        if str(path).endswith(".partial"):
+            raise ValueError("tensor hash does not match")
+        return real(path, *a, **k)
+    monkeypatch.setattr(M, "load_weights", check_fails)
+    out = str(tmp_path / "new.pt")
+    assert cli.main(["calibrate", str(pairs), "-w", w, "-o", out, "--steps", "2", "--device", "cpu"]) == 2
+    assert not os.path.exists(out) and not os.path.exists(out + ".partial")
+
+
+@cuda
+def test_gpu_path_skips_a_non_finite_wiener_image(monkeypatch):
+    from simsoftcond import gpucal
+    torch.manual_seed(0)
+    m = UNetSR(in_ch=10, base=16, scale=2).eval().cuda()
+    raw, _ = simulate_sim(make_object(256, seed=9), seed=9)
+    monkeypatch.setattr(gpucal.GpuCalibration, "wiener", lambda self, raw_t: torch.full((256, 256), float("nan"), device="cuda"))
+    with pytest.raises(ValueError, match="not finite"):
+        reconstruct(raw, m, _meta(m), tta=1, device="cuda", diagnostics=False)

@@ -172,11 +172,16 @@ def calibration_state(p, physics, source=""):
 
 
 def _usable(acq):
-    return bool(np.isfinite(acq).all()) and float(acq.max()) != float(acq.min())
+    """check_stack's verdict on one acquisition (the single definition of a usable acquisition)."""
+    try:
+        check_stack(np.asarray(acq), acq.shape[0])
+        return True
+    except ValueError:
+        return False
 
 
-def first_usable(acqs, physics):
-    """Index of the first acquisition without NaN that is not blank (any one serves to rebuild a saved calibration)."""
+def first_usable(acqs):
+    """Index of the first acquisition check_stack accepts (any one serves to rebuild a saved calibration)."""
     for i, acq in enumerate(acqs):
         if _usable(acq):
             return i
@@ -185,8 +190,8 @@ def first_usable(acqs, physics):
 
 def brightest_acquisition(acqs):
     """Index of the acquisition with the most signal above background (mean minus the 1st percentile of its frames),
-    among those without NaN that are not blank. A calibration estimated there is the most reliable one to reuse
-    across a time-lapse."""
+    among those check_stack accepts. A calibration estimated there is the most reliable one to reuse across a
+    time-lapse."""
     sig = [float(np.mean(x) - np.percentile(x, 1)) if _usable(x) else -np.inf for x in acqs]
     if not np.isfinite(max(sig)):
         raise ValueError("every acquisition is blank or contains NaN")
@@ -237,6 +242,9 @@ def _check_state(state, physics):
     nb, ns = physics["angles"], physics["angles"] * physics["phases"]
     try:
         ok = (isinstance(state["physics"], dict) and isinstance(state["report"], dict)
+              and all(isinstance(state["physics"].get(k), (int, float)) and np.isfinite(state["physics"][k])
+                      and state["physics"][k] > 0 for k in ("pixel_size_um", "na", "wavelength_um"))
+              and bool(np.all(np.abs(np.asarray(state["ampl"], dtype=np.float64)) > 0))
               and isinstance(state["report"].get("warnings", []), list)
               and np.asarray(state["shape"], dtype=np.int64).shape == (2,)
               and all(np.asarray(state[k], dtype=np.float64).size == nb for k in ("kx", "ky", "p", "ampl"))
@@ -248,9 +256,13 @@ def _check_state(state, physics):
         raise ValueError("not a valid sim-softcond calibration file (a field has the wrong type or size)")
 
 
-def processor_from_state(state, acq, physics):
-    """A processor that reuses a saved calibration (calibration_state) on frames of the same size as `acq`."""
+def processor_from_state(state, acqs, physics):
+    """A processor that reuses a saved calibration (calibration_state) for acquisitions of the frame size of `acqs`
+    (one (frames, H, W) acquisition or a (T, frames, H, W) series). Only the frame size matters: the filters are
+    rebuilt from the saved values on the first usable acquisition, so blank or NaN acquisitions do no harm."""
     _check_state(state, physics)
+    acqs = np.asarray(acqs, dtype=np.float32)
+    acq = acqs[first_usable(acqs)] if acqs.ndim == 4 else acqs
     acq = np.asarray(acq, dtype=np.float32)
     check_stack(acq, physics["angles"] * physics["phases"])
     shape = [int(acq.shape[-2]), int(acq.shape[-1])]

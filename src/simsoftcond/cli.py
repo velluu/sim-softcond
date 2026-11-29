@@ -67,7 +67,7 @@ def cmd_recon(a):
     from .infer import reconstruct
     from .io import open_tiff_series, read_any, split_acquisitions
     from .model import load_weights
-    from .physics import calibrate_series, check_frame_shape, first_usable, merge_physics, processor_from_state
+    from .physics import calibrate_series, check_frame_shape, merge_physics, processor_from_state
     dev = _device(a.device)
     model, meta = load_weights(_resolve_weights(a.weights), device=dev)
     phys = meta["physics"]
@@ -86,8 +86,7 @@ def cmd_recon(a):
     if a.load_calibration:
         with open(a.load_calibration) as fh:
             state = json.load(fh)
-        # a saved calibration needs only the frame size, so build it on the first usable acquisition
-        proc = processor_from_state(state, acqs[first_usable(acqs, phys)], phys)
+        proc = processor_from_state(state, acqs, phys)            # checks the file, needs one usable acquisition
         for k in ("pixel_size_um", "na", "wavelength_um"):
             if abs(float(state["physics"].get(k, phys[k])) - phys[k]) > 1e-6 * max(1.0, abs(phys[k])):
                 print(f"WARNING: calibration {a.load_calibration} was made with {k} {state['physics'][k]}, "
@@ -107,13 +106,17 @@ def cmd_recon(a):
         cal_mode += ", on the GPU"
     keys = ("sr",) if a.no_diagnostics else ("sr", "wiener", "tta_std", "departure")
     n_acq, h, w = len(acqs), acqs.shape[2], acqs.shape[3]
-    # Each acquisition goes to <out>_<k>.partial.tif as soon as it is done (low memory on long time-lapses). Only a
-    # finished run renames them to <out>_<k>.tif, so a failed run never leaves a result that looks complete. A
-    # skipped acquisition stays a zero frame so the time axis keeps its length.
-    part = {k: f"{out}_{k}.partial.tif" for k in keys}
+    # Results are written under .partial names while the run goes (each acquisition as soon as it is done, low
+    # memory on long time-lapses) and get their final names only when the whole run succeeded, <out>_sr.tif last.
+    # Results an earlier run left under this prefix are removed first, so a failed run never leaves a result that
+    # looks complete. A skipped acquisition stays a zero frame so the time axis keeps its length.
+    final = {k: f"{out}_{k}.tif" for k in keys}
+    final.update(calibration=f"{out}_calibration.json", warnings=f"{out}_warnings.txt")
+    part = {k: v[:-4] + ".partial" + v[-4:] if v.endswith(".tif") else v + ".partial" for k, v in final.items()}
+    for path in [f"{out}_{k}.tif" for k in ("sr", "wiener", "tta_std", "departure")] + list(final.values())[len(keys):]:
+        _remove(path)
     files = {k: open_tiff_series(part[k], n_acq, (2 * h, 2 * w), px / 2) for k in keys}
-    calibs = [None] * n_acq if proc is None else []
-    warns, times, skipped, first_skip, done = [], [], [], None, 0
+    calibs, warns, times, skipped, first_skip, done = [None] * n_acq, [], [], [], None, 0
     t0 = time.time()
     ok = False
     try:
@@ -139,44 +142,45 @@ def cmd_recon(a):
                 else:
                     files[k][i] = r[k]
             done += 1
-            if proc is None:
-                calibs[i] = r["calibration"]
-            elif not calibs:
-                calibs.append(r["calibration"])
-            if proc is None or len(calibs) == 1 and done == 1:
+            calibs[i] = r["calibration"]           # the shared record when a calibration is reused
+            if proc is None or done == 1:          # a reused calibration warns once
                 for wn in r["calibration"]["warnings"]:
                     msg = f"acquisition {i}: {wn}" if proc is None else f"calibration ({cal_mode}): {wn}"
                     warns.append(msg)
                     print(f"WARNING {msg}", file=sys.stderr)
         if done == 0:
             raise UserError(f"every acquisition was skipped, the first because: {first_skip}")
+        steady = times[1:] if len(times) > 1 else times
+        with open(part["calibration"], "w") as fh:
+            json.dump(dict(weights=meta["name"], structure=meta["structure"], tta=a.tta, device=dev,
+                           calibration_mode=cal_mode, physics=phys, warnings=warns, skipped=skipped,
+                           ms_per_acquisition=dict(first=1000 * times[0],
+                                                   median_after_first=1000 * float(np.median(steady))),
+                           acquisitions=calibs), fh, indent=1)
+        with open(part["warnings"], "w") as fh:
+            fh.write("\n".join(warns) + ("\n" if warns else ""))
         ok = True
     finally:
-        for f in files.values():
-            f.flush()
-        del files
+        for k in keys:
+            files[k].flush()
+        files.clear()                              # releases the file mappings before any rename (Windows)
         if ok:
-            for k in keys:
-                os.replace(part[k], f"{out}_{k}.tif")
-        elif done == 0:
-            for k in keys:
-                _remove(part[k])
+            for k in [k for k in final if k != "sr"] + ["sr"]:
+                os.replace(part[k], final[k])
         else:
-            print(f"the {done} finished acquisition(s) are kept in {part['sr']}", file=sys.stderr)
-    steady = times[1:] if len(times) > 1 else times
-    with open(f"{out}_calibration.json", "w") as fh:
-        json.dump(dict(weights=meta["name"], structure=meta["structure"], tta=a.tta, device=dev,
-                       calibration_mode=cal_mode, physics=phys, warnings=warns, skipped=skipped,
-                       ms_per_acquisition=dict(first=1000 * times[0], median_after_first=1000 * float(np.median(steady))),
-                       acquisitions=calibs), fh, indent=1)
-    with open(f"{out}_warnings.txt", "w") as fh:
-        fh.write("\n".join(warns) + ("\n" if warns else ""))
+            for k in ("calibration", "warnings"):
+                _remove(part[k])
+            if done == 0:
+                for k in keys:
+                    _remove(part[k])
+            else:
+                print(f"the {done} finished acquisition(s) are kept in {part['sr']}", file=sys.stderr)
     print(f"{n_acq} acquisition(s){f', {len(skipped)} skipped' if skipped else ''}, {h}x{w} -> {2 * h}x{2 * w}, "
           f"model {meta['name']}, TTA {a.tta}, {dev}, {time.time() - t0:.1f} s, "
           f"{1000 * float(np.median(steady)):.0f} ms per acquisition after the first, calibration: {cal_mode}")
-    print("wrote " + ", ".join(f"{out}_{k}.tif" for k in keys) + f", {out}_calibration.json, {out}_warnings.txt")
+    print("wrote " + ", ".join(final.values()))
     if warns:
-        print(f"{len(warns)} warning(s), see {out}_warnings.txt")
+        print(f"{len(warns)} warning(s), see {final['warnings']}")
 
 
 def _remove(path):
@@ -229,8 +233,12 @@ def cmd_calibrate(a):
     m2 = calibrated_meta(meta, net, name, fields, len(pairs), physics=override, steps=a.steps, lr=a.lr, seed=a.seed,
                          loss_first=hist[0][1], loss_last=hist[-1][1])
     tmp = a.output + ".partial"
-    save_weights(tmp, net, m2)
-    load_weights(tmp)                          # verifies the saved file and its tensor hash
+    try:
+        save_weights(tmp, net, m2)
+        load_weights(tmp)                      # verifies the saved file and its tensor hash
+    except BaseException:
+        _remove(tmp)                           # never leave an unverified weights file behind
+        raise
     os.replace(tmp, a.output)                  # only a verified file gets the requested name
     print(f"loss {hist[0][1]:.5f} -> {hist[-1][1]:.5f}, {time.time() - t0:.0f} s, wrote {a.output} ({name})")
 
@@ -301,17 +309,18 @@ class _Parser(argparse.ArgumentParser):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     _Parser.error_file = _error_file_in(argv)
-    ap = _Parser(prog="sim-softcond", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = _Parser(prog="sim-softcond", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                 allow_abbrev=False)
     ap.add_argument("--version", action="version", version=f"sim-softcond {__version__}")
     ap.add_argument("--debug", action="store_true", help="show the full Python traceback on an error")
     ap.add_argument("--error-file", help=argparse.SUPPRESS)
-    common = _Parser(add_help=False)
+    common = _Parser(add_help=False, allow_abbrev=False)
     common.add_argument("--debug", action="store_true", default=argparse.SUPPRESS,
                         help="show the full Python traceback on an error")
     common.add_argument("--error-file", metavar="PATH", default=argparse.SUPPRESS,
                         help="also write an error message to this file (used by the FIJI macros)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("recon", help="reconstruct raw SIM stack(s)", parents=[common])
+    r = sub.add_parser("recon", help="reconstruct raw SIM stack(s)", parents=[common], allow_abbrev=False)
     r.add_argument("input", help="raw stack: .tif/.tiff/.mrc/.npy, (9,H,W) or (T,9,H,W) or (T*9,H,W)")
     r.add_argument("--weights", "-w", required=True,
                    help="weights file, or a structure name with $SIMSOFTCOND_WEIGHTS set")
@@ -339,7 +348,7 @@ def main(argv=None):
     r.add_argument("--gpu-wiener", default="auto", choices=("auto", "on", "off"),
                    help="with a reused calibration on CUDA, run the Wiener step on the GPU (auto: yes)")
     r.set_defaults(fn=cmd_recon)
-    c = sub.add_parser("calibrate", help="fine-tune to a new microscope from a few high-SNR reference fields", parents=[common])
+    c = sub.add_parser("calibrate", help="fine-tune to a new microscope from a few high-SNR reference fields", parents=[common], allow_abbrev=False)
     c.add_argument("pairs", help="folder with <field>_ref.tif and <field>_raw*.tif")
     c.add_argument("--weights", "-w", required=True)
     c.add_argument("-o", "--output", required=True, help="new weights file (.pt)")
@@ -354,10 +363,10 @@ def main(argv=None):
     c.add_argument("--na", type=float)
     c.add_argument("--verbose", action="store_true")
     c.set_defaults(fn=cmd_calibrate)
-    i = sub.add_parser("info", help="print a weights file's metadata", parents=[common])
+    i = sub.add_parser("info", help="print a weights file's metadata", parents=[common], allow_abbrev=False)
     i.add_argument("weights")
     i.set_defaults(fn=cmd_info)
-    s = sub.add_parser("selftest", help="check the install on a simulated acquisition", parents=[common])
+    s = sub.add_parser("selftest", help="check the install on a simulated acquisition", parents=[common], allow_abbrev=False)
     s.add_argument("--weights", "-w", default=None)
     s.add_argument("--device", default="auto")
     s.set_defaults(fn=cmd_selftest)

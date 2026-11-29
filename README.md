@@ -146,7 +146,7 @@ frames = [reconstruct(a, model, meta, tta=1, device="cuda", calibration=proc, di
 
 ```bash
 pip install pytest
-pytest tests        # 58 tests, the 6 GPU tests are skipped without CUDA
+pytest tests        # 65 tests, the 7 GPU tests are skipped without CUDA
 ```
 
 ## Licence

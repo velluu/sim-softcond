@@ -109,6 +109,8 @@ def reconstruct(stack, model, meta, tta=8, device="cpu", channels_last=None, phy
             w_t = calibration._softcond_torch[1](raw_t)
             calib = getattr(calibration, "_softcond_report", None) or calibration_report(
                 calibration, "reconstruct_rfftw (cached, GPU)", phys["pixel_size_um"], phys["na"], phys["wavelength_um"])
+        if not bool(torch.isfinite(w_t).all()):            # as wiener_from_processor on the CPU path
+            raise ValueError("the Wiener image of this acquisition is not finite")
         # the same layout as build_input: nine frames, then the Wiener image 2x2-mean-reduced to the raw grid
         xt = torch.cat([raw_t, torch.nn.functional.avg_pool2d(w_t[None, None], 2)[0]], 0)[None]
         wiener = w_t.cpu().numpy()
