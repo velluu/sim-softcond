@@ -29,7 +29,7 @@ sim-softcond reconstructs 2D-SIM with a small neural network that sees the nine 
 
 Download the file for your computer from the [latest release](https://github.com/velluu/sim-softcond/releases/latest), unpack it, then:
 
-| | |
+| your computer | to install |
 |---|---|
 | **macOS** (Apple Silicon) | double-click `Install sim-softcond.command` |
 | **Linux** | run `bash install.sh` in the unpacked folder |
@@ -58,9 +58,10 @@ This writes `cell1_sr.tif` (the reconstruction), `cell1_wiener.tif`, two diagnos
 ```python
 from simsoftcond import load_weights, read_any, reconstruct, split_acquisitions
 
-model, meta = load_weights("weights/biosr-F-actin-unet-w2-b16-robust.pt", device="cpu")   # or "cuda"
-acqs = split_acquisitions(read_any("raw.tif"))                  # (T, 9, H, W)
-out = reconstruct(acqs[0], model, meta, tta=8, device="cpu")    # sr, wiener, tta_std, departure, calibration
+model, meta = load_weights("biosr-F-actin-unet-w2-b16-robust.pt", device="cpu")
+acqs = split_acquisitions(read_any("raw.tif"))       # (T, 9, H, W)
+out = reconstruct(acqs[0], model, meta, tta=8, device="cpu")
+sr = out["sr"]                                       # also wiener, tta_std, departure, calibration
 ```
 
 ## How it works

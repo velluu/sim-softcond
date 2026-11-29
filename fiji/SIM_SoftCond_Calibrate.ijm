@@ -85,7 +85,7 @@ if (File.exists(errfile)) {
 if (!File.exists(output) || File.dateLastModified(output) == before)
     exit("sim-softcond calibrate did not write " + output + ". Its message:\n" + msg);
 print(msg);
-print("SIM_SoftCond_Calibrate: done, new weights " + output + ". Use them in SIM_SoftCond (Weights file).");
+print("SIM_SoftCond_Calibrate: done, new weights " + output + ". Choose them as the Weights file when you reconstruct.");
 
 // the lines of text that are not lines of other
 function notIn(text, other) {
