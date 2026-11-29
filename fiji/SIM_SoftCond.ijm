@@ -1,8 +1,8 @@
-// SIM_SoftCond.ijm (v0.2) - run sim-softcond on a raw SIM stack from FIJI / ImageJ.
+// SIM_SoftCond.ijm (v0.4) - run sim-softcond on a raw SIM stack from FIJI / ImageJ.
 //
 // Install: Plugins > Macros > Install... and pick this file (or copy it into
 // Fiji.app/plugins/Macros/ and restart). It then appears under Plugins > Macros.
-// Needs sim-softcond installed (pip install sim-softcond). Give the full path of the
+// Needs the sim-softcond package installed (README, Install). Give the full path of the
 // sim-softcond executable below if it is not on the PATH FIJI sees.
 //
 // Input: a raw stack file, or (leave the file empty) the active image. 9 frames per

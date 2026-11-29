@@ -1,19 +1,21 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "sim-softcond"
-version = "0.3.0"
+version = "0.4.0"
 description = "Deep-learning 2D-SIM reconstruction conditioned on a noisy-calibrated Wiener image, with diagnostics"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
+license = "BSD-3-Clause"
+license-files = ["LICENSE", "src/simsoftcond/_vendor/napari_sim_processor/LICENSE"]
 dependencies = [
-    "numpy>=1.22",
-    "scipy>=1.8",
-    "torch>=1.13",
-    "tifffile>=2022.5.4",
-    "matplotlib>=3.5",
+    "numpy>=2.0",
+    "scipy>=1.13",
+    "torch>=2.4",
+    "tifffile>=2023.7.10",
+    "matplotlib>=3.9",
 ]
 
 [project.optional-dependencies]

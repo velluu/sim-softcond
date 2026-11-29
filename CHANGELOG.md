@@ -1,0 +1,29 @@
+# Changelog
+
+## 0.4.0 (2026-11-29)
+
+- Fixed: `sim-softcond selftest` crashed on every machine with a CUDA GPU.
+- Fixed: the GPU path crashed on frames of 1366 x 1366 px and larger (2048 x 2048 sCMOS frames).
+- Fixed: `calibrate` crashed on fields smaller than 128 px, on fields of different sizes, on a folder without raw stacks and with `--steps 0`.
+- Fixed: a time-lapse is saved as T frames (FIJI showed it as Z slices).
+- Errors in the input or the options print one line instead of a Python traceback. `--debug` shows the traceback.
+- Inputs are checked first: frame count, frames of at least 64 x 64 px, NaN values, blank stacks.
+- Weights files are loaded without running pickled code.
+- The Wiener step always uses the method the networks were trained with and stops with the cause if it fails.
+- Python API: `calibrate_series` and `processor_from_state` for time-lapse calibration, `read_any`, `split_acquisitions`, `write_tiff` at the package top level.
+- Faster GPU calibration (fewer outer products), bounded GPU memory for many frame sizes.
+- Research code (forward model, parity and cross-microscope scripts) moved out of the package.
+- BSD-3-Clause licence.
+
+## 0.3.0 (2026-11-29)
+
+- Wiener calibration on the GPU (`--gpu-calibration auto`, default on CUDA).
+
+## 0.2.0 (2026-11-28)
+
+- Calibrate once and reuse it for a time-lapse (`--reuse-calibration`, `--save-calibration`, `--load-calibration`).
+- Robust 0.49M weights, short weight names.
+
+## 0.1.0 (2026-11-28)
+
+- First version: command line, Python API, FIJI macros, adaptation to a new microscope.

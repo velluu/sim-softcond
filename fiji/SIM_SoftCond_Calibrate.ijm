@@ -1,4 +1,4 @@
-// SIM_SoftCond_Calibrate.ijm (v0.2) - adapt sim-softcond weights to your microscope from FIJI, no terminal.
+// SIM_SoftCond_Calibrate.ijm (v0.4) - adapt sim-softcond weights to your microscope from FIJI, no terminal.
 //
 // Install like SIM_SoftCond.ijm (Plugins > Macros > Install...).
 // What it does: fine-tunes the network on 2 to 10 fields of your own instrument for which you have a

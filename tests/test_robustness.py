@@ -40,7 +40,9 @@ def test_torch_normalize_matches_numpy_at_any_size(shape):
     x = np.random.default_rng(0).gamma(2.0, 100.0, size=shape).astype(np.float32)
     a = P.normalize(x).astype(np.float32)
     b = P.torch_normalize(torch.from_numpy(x)).numpy()
-    assert np.max(np.abs(a - b)) < 1e-6
+    # equal to numpy >= 2.4 within 1e-6. numpy 2.0 to 2.3 round the float32 percentile differently (99.9th
+    # percentile 924.333 vs 924.32904 on this array), which moves the normalised image by up to 4.4e-6
+    assert np.max(np.abs(a - b)) < (1e-6 if np.lib.NumpyVersion(np.__version__) >= "2.4.0" else 1e-5)
 
 
 @cuda
