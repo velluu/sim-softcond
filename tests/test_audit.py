@@ -480,6 +480,10 @@ def test_rgb_files_are_named_as_rgb(tmp_path):
         read_any(f)
     with pytest.raises(ValueError, match="RGB image"):                             # .npy and other arrays
         split_acquisitions(np.zeros((9, 64, 64, 3), np.float32))
+    f9 = str(tmp_path / "frames_last.tif")                       # 9 samples per pixel: frames on the last axis
+    tifffile.imwrite(f9, np.zeros((64, 64, 9), np.uint16), planarconfig="contig")
+    with pytest.raises(ValueError, match="last axis"):
+        split_acquisitions(read_any(f9))
 
 
 def test_a_damaged_tiff_prints_no_tifffile_lines_before_the_error(tmp_path, caplog):

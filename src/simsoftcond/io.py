@@ -76,7 +76,8 @@ def _read_tiff(path):
                                  f"({', '.join(str(tuple(s.shape)) for s in tf.series)}): several positions, or a "
                                  "preview image. Save one raw stack per TIFF")
             s = tf.series[0]
-            if "S" in s.axes and s.shape[s.axes.index("S")] > 1:
+            # 3 or 4 samples per pixel: RGB(A). 9 samples are frames saved on the last axis, named in split_acquisitions
+            if "S" in s.axes and s.shape[s.axes.index("S")] in (3, 4):
                 raise ValueError(f"{path} is an RGB image (axes {s.axes}, shape {tuple(s.shape)}): give the camera's "
                                  "raw frames, one grey value per pixel")
             dims = [(ax, n) for ax, n in zip(s.axes[:-2], s.shape[:-2]) if n > 1]
