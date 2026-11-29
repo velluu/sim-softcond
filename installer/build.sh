@@ -5,6 +5,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${1:-$ROOT/dist}"
+mkdir -p "$OUT" && OUT="$(cd "$OUT" && pwd)"            # absolute: the script changes folder below
 PY="${PYTHON:-python3}"
 STAGE="$OUT/stage"
 rm -rf "$STAGE" && mkdir -p "$STAGE/wheel"

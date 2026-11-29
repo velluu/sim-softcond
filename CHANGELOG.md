@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 (2026-11-29)
+
+Installers and a repository. The Python package is unchanged from 0.4.4 apart from its version and description.
+
+- Installers for macOS (Apple Silicon), Linux and Windows: a private Python and PyTorch (the CUDA build on a PC with an NVIDIA GPU), the tool, the 2 MB weights, a `sim-softcond` command and FIJI menu entries Plugins > SIM SoftCond > Reconstruct and > Calibrate to my microscope, with the program and the recommended weights filled in (FIJI needs no PATH). An uninstaller removes all of it. Intel Macs are refused with the reason: PyTorch 2.4 and newer is not built for them.
+- Tests on Linux (Python 3.10 and 3.12), macOS and Windows on every change, and the installers installed, used and removed on each (GitHub Actions).
+- The README is a short landing page. Everything else, unchanged, is in `docs/guide.md`.
+
 ## 0.4.4 (2026-11-29)
 
 Fixes from the independent check of 0.4.3.

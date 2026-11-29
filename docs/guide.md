@@ -1,0 +1,165 @@
+# sim-softcond guide
+
+Everything beyond the [README](../README.md): input files, crops, all command-line options, time-lapse, adapting the weights to your microscope, FIJI details, the Python API, outputs and tests.
+
+## First reconstruction from the command line
+
+1. Save the raw frames of one acquisition as a TIFF stack of 9 frames, angle-major (the 3 phases of angle 1, then angle 2, then angle 3). A time-lapse is one stack of T x 9 frames.
+2. Run
+
+   ```bash
+   sim-softcond recon raw.tif --weights F-actin-b16-robust -o cell1
+   ```
+
+3. Open `cell1_sr.tif` in FIJI. Its pixel size is half the raw pixel size: `--pixel-size` if you give it, else the one the raw TIFF stores (ImageJ or OME metadata, as the FIJI macro reads it), else the training value 0.0626 um. `cell1_calibration.json` says which one was used (`pixel_size_from`).
+4. Read `cell1_warnings.txt`. Warnings about low modulation, pattern angles that are not evenly spaced or carriers that differ across angles mean the Wiener calibration is unreliable for that acquisition. Acquisitions are numbered from 1, as FIJI numbers the frames of `cell1_sr.tif`. On a time-lapse whose dim acquisitions warn, try `--reuse-calibration`: the calibration of the brightest acquisition is then used for all of them. Each acquisition is still checked for its own pattern, and one too weak to use (dark, out of focus, no pattern) is warned.
+
+## Input files
+
+- One raw stack per file: TIFF (`.tif`, `.tiff`, `.btf`, OME-TIFF, ImageJ hyperstacks, compressed TIFF), MRC or `.npy`, any integer or float pixel type. A file that holds several image series (several positions, or a preview image) or several colours is refused with what it holds: save each position and colour as its own stack and give each colour its own `--wavelength`.
+- Saturated or hot pixels are warned when more than 0.01 % of the pixels sit at the maximum. They take over the intensity scaling the network was trained with: from about 0.1 % hot pixels the reconstruction fails (saturated pixels in bright structure: 0.5 % still gave a correlation of 0.98 with the clean result, 1 % gave 0.87 and a wrong calibration). Lower the exposure, or correct hot pixels first.
+
+## Crops
+
+The Wiener step finds the illumination pattern from the frames themselves, and it needs the full field to do so.
+
+- On BioTISR test data (CCPs Cell_006, 9 full 512 x 512 px frames at 3 signal levels) the full frame calibrated right in 3 of 3 at the highest level, 1 of 3 at the middle one and 0 of 3 at the lowest. On crops of 64 to 384 px of the 4 good frames it found the pattern in only 4 of 48 tries (all 4 at 384 px, none of 36 at 64 to 256 px): it locked onto the sample's own structure instead. The tool warns when this happens (pattern angles not evenly spaced). On these stacks plus one BioSR ER stack (130 calibrations) it flagged all 122 wrong calibrations and none of the 8 right ones.
+- BioSR's own full test frames trip the same warning at the lowest signal: 37 of 111 acquisitions at levels 1 to 3, none of 213 at the higher levels.
+- On BioSR test cells (72 acquisitions per setting), a crop reconstructed on its own scored below the same region cut from the full-frame reconstruction: 1.3 to 1.8 dB lower at 128 px and 0.4 dB lower at 256 px (PSNR after a linear fit of the intensities to the ground truth), or 3.8 to 4.6 dB and 2.7 dB with the plain PSNR of the published evaluation. The crop was worse in 67 to 71 of the 72.
+
+So reconstruct the full frame and crop the result. If your camera records only a small region, calibrate once on a bright, dense sample recorded with the same region and settings (for example a bead layer), keep that calibration only if its `_warnings.txt` has no pattern-angle warning, and reuse it with `--load-calibration` (frames of the same size). This route is not tested on a real microscope yet.
+
+## Weights
+
+| short name | file | network | size |
+|---|---|---|---|
+| `<structure>-b16-robust` | `biosr-<structure>-unet-w2-b16-robust.pt` | U-Net, 0.49M parameters, trained to tolerate a poor calibration. Recommended | 2 MB |
+| `<structure>-b16` | `biosr-<structure>-unet-w2-b16.pt` | U-Net, 0.49M parameters, the published model | 2 MB |
+| `<structure>` | `biosr-<structure>-unet-w2.pt` | U-Net, 31.4M parameters, up to 0.77 dB better, 62x more compute | 126 MB |
+
+The 2 MB networks come with the installer and are in `weights/` of this repository. The 31.4M networks (126 MB each) are on the release page. `<structure>` is `CCPs`, `Microtubules`, `F-actin` or `ER`. Use the weights of the structure you imaged. `sim-softcond info <file>` prints what a weights file was trained on.
+
+## Command line
+
+```text
+sim-softcond recon RAW --weights W [-o PREFIX] [options]
+sim-softcond calibrate PAIRS_FOLDER --weights W -o NEW.pt [--steps 1000]
+sim-softcond info W
+sim-softcond selftest [--weights W]
+```
+
+Main `recon` options:
+
+| option | meaning |
+|---|---|
+| `--tta 1-8` | flip and rotation averages, 8 by default, 1 is fastest |
+| `--order phase-major` | for stacks recorded as all angles at phase 1, then phase 2, ... |
+| `--pixel-size`, `--na`, `--wavelength` | your optics for the Wiener step: raw pixel at the sample in um (for example 0.065), NA, emission wavelength in um (for example 0.525). The network still expects about 62 nm raw pixels |
+| `--reuse-calibration` | time-lapse: calibrate once and reuse it, on the brightest acquisition or on `--calibrate-on N` (numbered from 1) |
+| `--save-calibration CAL.json`, `--load-calibration CAL.json` | keep a calibration and reuse it in later runs on frames of the same size |
+| `-o PREFIX` | results go to `PREFIX_sr.tif` and so on. A folder (existing, or ending in `/`) puts `<input name>_softcond_sr.tif` and so on in it |
+| `--device cpu` | force the CPU. Also `cuda`, `cuda:1` (a second GPU) or `mps` (Apple GPU, untested) |
+| `--no-diagnostics` | skip the three diagnostic maps (the reconstruction, `_calibration.json` and `_warnings.txt` are still written) |
+| `--debug` | show the full Python traceback on an error |
+
+Time-lapse: with `--reuse-calibration` the calibration comes from the brightest acquisition and is applied to every acquisition. On a stable pattern this is faster and, at low signal, better than calibrating each dim acquisition on its own frames. Every acquisition is checked for its own pattern (its strength relative to the calibration acquisition's is in `_calibration.json`, `pattern_strength_ratio`), and one below a quarter of it is warned (measured on one BioTISR cell calibrated at signal level 2, t01: the lowest level 1 gave 0.41 at t01, 0.26 at t10 and 0.13 at t20, so its most bleached acquisition is warned, level 2 gave 0.44 at t20, a dark frame 0.15, 1.5 px of defocus blur 0.09).
+
+## Adapting to your microscope
+
+The weights were trained on BioSR (one microscope). On another microscope, calibrate them with a few fields that have a high-SNR reference:
+
+1. Image 2 to 10 fixed fields twice: at your working signal (raw 9-frame stacks) and at high signal, reconstructed with your usual SIM software (the reference).
+2. Put them in one folder as `<field>_ref.tif` (reference, twice the raw size in each direction) and `<field>_raw*.tif` (one or more raw stacks of that field).
+3. Run (start from the `-b16` weights of your structure: the numbers below were measured that way, the `-b16-robust` weights were not tested as a starting point)
+
+   ```bash
+   sim-softcond calibrate my_pairs/ --weights CCPs-b16 -o ccps-mymicroscope.pt --pixel-size 0.0612
+   sim-softcond recon cell01.tif --weights ccps-mymicroscope.pt
+   ```
+
+4. `calibrate` prints how well the network fits your reference fields before and after (lower is better), warns if it did not improve, and prints the Wiener-calibration warnings of each raw stack (a stack with such a warning trains on a wrong Wiener image: replace it or leave it out). The fit is measured on the fields in the pairs folder, so it is not a test: before using the new weights, reconstruct a field that is not in the folder with the old and the new weights and compare both with its reference.
+
+Use at least 2 fields: on a second microscope (BioTISR) 2 fields gave +0.54 to +0.83 dB, while a single field lost 0.98 dB in one of three tries. The network also learns the reference's background and texture, so a reference with reconstruction artefacts passes them on.
+
+## FIJI
+
+The installer adds Plugins > SIM SoftCond > Reconstruct and > Calibrate to my microscope to every FIJI it finds, with the program and the recommended weights filled in. For a FIJI installed later, or one in an unusual place, run `sim-softcond-add-to-fiji /path/to/Fiji.app` (Windows: `sim-softcond-add-to-fiji.ps1 -Fiji C:\path\to\Fiji.app` in the install folder's `bin`). Restart FIJI afterwards.
+
+With a pip install (below):
+
+1. In FIJI: Plugins > Macros > Install... and pick `fiji/SIM_SoftCond.ijm`.
+2. Open a raw stack, run the macro from Plugins > Macros, pick the weights file. If FIJI cannot find the `sim-softcond` command (it then says so), give its full path in the first field: `where.exe sim-softcond` on Windows, `which sim-softcond` on macOS and Linux, in the terminal where you installed it. With a conda or venv install this is the usual case.
+3. The macro opens the reconstruction and the diagnostics with the pixel size set, and shows calibration warnings. The results are named after the image (`<image>_softcond_sr.tif` ...) in the output folder you choose, or in FIJI's temporary folder, where they stay until you delete them.
+
+`fiji/SIM_SoftCond_Calibrate.ijm` runs the adaptation above from FIJI and can build the pairs folder from open images. Both macros also run headless:
+
+```bash
+ImageJ-linux64 --headless --console --run SIM_SoftCond.ijm \
+  'exe="sim-softcond",weights="biosr-CCPs-unet-w2-b16-robust.pt",input="raw.tif",tta=8,order="angle-major",pixel_um=0,na=0,wavelength_nm=0,calmode="every acquisition",calfile="",diag=true,outdir="out"'
+```
+
+## Python
+
+```python
+import torch
+from simsoftcond import calibrate_series, load_weights, read_any, reconstruct, split_acquisitions
+
+dev = "cuda" if torch.cuda.is_available() else "cpu"
+model, meta = load_weights("weights/biosr-F-actin-unet-w2-b16-robust.pt", device=dev)
+acqs = split_acquisitions(read_any("timelapse.tif"))            # (T, 9, H, W), acqs[0] is acquisition 1
+
+one = reconstruct(acqs[0], model, meta, tta=8, device=dev)      # sr, wiener, tta_std, departure, calibration
+print(one["calibration"]["warnings"])                           # the API prints nothing, the warnings are here
+
+proc, state, k = calibrate_series(acqs, meta["physics"])        # time-lapse: calibrate once on the brightest, acqs[k]
+frames = [reconstruct(a, model, meta, tta=1, device=dev, calibration=proc, diagnostics=False)["sr"] for a in acqs]
+```
+
+`reconstruct` raises a `ValueError` with the reason for an acquisition it cannot use (blank, NaN, no pattern found), where the command line skips it: catch it in a loop over a time-lapse. With a reused calibration, `["calibration"]["acquisition_warnings"]` holds the warning for a pattern too weak to use.
+
+## Outputs
+
+| file | what it is |
+|---|---|
+| `_sr.tif` | reconstruction, twice the raw sampling, values 0 to 1. A time-lapse is saved as T frames. Each acquisition is scaled to 0 to 1 on its own (as in training), so intensities are not comparable across a time-lapse: use the raw frames for photometry |
+| `_wiener.tif` | the Wiener SIM image the network is conditioned on |
+| `_tta_std.tif` | spread of the flip and rotation predictions. It mostly follows where the signal is: on BioTISR it marked the largest errors no better than the reconstruction's own brightness |
+| `_departure.tif` | smoothed difference between the reconstruction and the gain-matched Wiener image, at about 300 nm and coarser (it keeps 21 % of a 333 nm grating, 6 % at 250 nm, under 1 % at the 188 nm diffraction limit). It marks where to look (added or removed structure, but also removed noise), not where the output is wrong, and it cannot show detail added or removed below the diffraction limit |
+| `_calibration.json` | per angle: direction, carrier frequency, pattern period, the phase of each of its 3 frames, modulation (for each acquisition, or once when a calibration is reused, then with each acquisition's `pattern_strength_ratio`), skipped acquisitions (numbered from 1), the pixel size and where it came from, timing and settings |
+| `_warnings.txt` | every warning of the run (calibration, weak patterns, saturated pixels, skipped acquisitions, optics that differ from the training data), empty when there are none |
+
+## Install with pip (without the installer)
+
+For a Python environment you manage yourself. The release page has the wheel and `SHA256SUMS`.
+
+1. Install PyTorch for your machine first, using the command pytorch.org gives for your system and CUDA version. On a machine without an NVIDIA GPU any recent PyTorch works. Then check it: `python -c "import torch; print(torch.__version__, torch.cuda.is_available())"` must show 2.4 or newer, and `True` on a PC with an NVIDIA GPU. With an older PyTorch, step 2 replaces it with PyPI's build, which on Windows runs on the CPU only.
+2. Install the package (add `[mrc]` to read `.mrc` files):
+
+   ```bash
+   pip install "sim_softcond-0.5.0-py3-none-any.whl[mrc]"        # Windows: py -m pip install "..."
+   ```
+
+3. Check the install. It simulates an acquisition, needs no data and prints `SELFTEST PASS`:
+
+   ```bash
+   sim-softcond selftest
+   ```
+
+4. Tell the tool where the weights are (the `weights/` folder of this repository, plus the 31.4M networks from the release page if you want them):
+
+   ```bash
+   export SIMSOFTCOND_WEIGHTS=/path/to/weights          # Windows PowerShell: $env:SIMSOFTCOND_WEIGHTS="C:\path\to\weights"
+   ```
+
+   The Windows line holds for the open window only. To keep it: `setx SIMSOFTCOND_WEIGHTS "C:\path\to\weights"` and open a new window.
+
+If a GPU run stops with a cuDNN or CUDA error, the PyTorch build does not match the GPU driver. Reinstall PyTorch with the build pytorch.org lists for your driver.
+
+## Tests
+
+Every change is tested on Linux (Python 3.10 and 3.12), macOS and Windows, and the installers are installed, used and removed on each (GitHub Actions). To run the tests yourself from a clone:
+
+```bash
+pip install ".[mrc]" pytest
+SIMSOFTCOND_WEIGHTS=weights pytest tests        # 146 tests, the 8 GPU tests are skipped without CUDA
+```
