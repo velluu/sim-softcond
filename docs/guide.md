@@ -142,7 +142,7 @@ For a Python environment you manage yourself. The release page has the wheel and
 2. Install the package (add `[mrc]` to read `.mrc` files):
 
    ```bash
-   pip install "sim_softcond-0.5.5-py3-none-any.whl[mrc]"        # the wheel from the release page; Windows: py -m pip install "..."
+   pip install "sim_softcond-0.5.6-py3-none-any.whl[mrc]"        # the wheel from the release page; Windows: py -m pip install "..."
    ```
 
 3. Check the install. It simulates an acquisition, needs no data and prints `SELFTEST PASS`:
@@ -166,7 +166,7 @@ If a GPU run stops with a cuDNN or CUDA error, the PyTorch build does not match 
 - Install folder names: on macOS and Linux a path containing " $ ` or \ is refused, on Windows one containing [ or ]. Avoid ! as well: the commands the installer prints then fail when pasted into bash or zsh. A comma makes the uv download step print a harmless "sed" message.
 - Linux: FIJI needs a UTF-8 locale (the desktop default) to use an install folder with letters outside ASCII.
 - The downloads are not signed (macOS: Open Anyway in System Settings > Privacy & Security; Windows: More info > Run anyway). Intel Macs are not supported: PyTorch 2.4 and newer is not built for them.
-- A FIJI you cannot write into (one an administrator installed) gets no menu entries; the installer says so. Install FIJI in your own folders, or ask the administrator to run the add-to-FIJI command above.
+- A FIJI you cannot write into (one an administrator installed) gets no menu entries; the installer says so. Install FIJI in your own folders, or ask the administrator to run the add-to-FIJI command above with the full path of your install folder (on Windows, $env:LOCALAPPDATA in an administrator's own account points to theirs).
 - The dependencies have minimum versions, not fixed ones: a later install gets newer PyTorch, NumPy and matplotlib than the tested ones.
 - Uninstalling leaves matplotlib's font cache and settings folders (shared with other programs) and, with --prefix, a parent folder the installer created.
 - Linux: with XDG_DATA_HOME set, the default install folder is $XDG_DATA_HOME/sim-softcond. macOS with bash as the login shell: the PATH line goes into ~/.bashrc, which Terminal does not read; run the command by its full path or add the line to ~/.bash_profile.
@@ -178,5 +178,5 @@ Every change is tested on Linux (Python 3.10 and 3.12), macOS and Windows, and t
 
 ```bash
 pip install ".[mrc]" pytest
-SIMSOFTCOND_WEIGHTS=weights pytest tests        # 146 tests, the 8 GPU tests are skipped without CUDA
+SIMSOFTCOND_WEIGHTS=weights pytest tests        # the GPU tests are skipped without CUDA
 ```

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.6 (2026-11-29)
+
+Documentation fixes from the independent check of 0.5.5. The installers behave as in 0.5.3 and the Python package is unchanged apart from the version.
+
+- docs/guide.md no longer states a test count (it said 146 after 0.5.5's new test made 147).
+- The known limit for a FIJI installed by an administrator says to give the full path of your install folder (on Windows, $env:LOCALAPPDATA in the administrator's own account points to theirs).
+
 ## 0.5.5 (2026-11-29)
 
 Documentation fixes from the independent check of 0.5.4. The installers' code and the Python package are unchanged apart from the version.
