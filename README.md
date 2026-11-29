@@ -16,7 +16,7 @@ It runs from the command line, from Python or from FIJI. It reads raw TIFF or MR
 ## Requirements
 
 - Python 3.10 or newer, PyTorch 2.4 or newer, NumPy 2. Tested on Linux with Python 3.10 (CPU) and 3.12 (CPU, RTX 4060 laptop, H100). Windows and macOS are not tested yet.
-- An NVIDIA GPU is optional. With one, a 512 x 512 acquisition takes about 35 ms on an H100 and 68 ms on a laptop RTX 4060 (0.49M network, one pass). On a laptop CPU it takes about 2.5 s with 8 passes.
+- An NVIDIA GPU is optional. With one, a 512 x 512 acquisition takes about 35 ms on an H100 and 68 ms on a laptop RTX 4060 (0.49M network, one pass). On a laptop CPU it takes about 1.2 s (2.5 s with 8 passes).
 - Raw data: 2D-SIM with 3 angles x 3 phases, frames of at least 64 x 64 px.
 
 ## Install
@@ -146,7 +146,7 @@ frames = [reconstruct(a, model, meta, tta=1, device="cuda", calibration=proc, di
 
 ```bash
 pip install pytest
-pytest tests        # 42 tests, the GPU tests are skipped without CUDA
+pytest tests        # 50 tests, the 6 GPU tests are skipped without CUDA
 ```
 
 ## Licence

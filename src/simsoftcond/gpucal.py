@@ -244,27 +244,21 @@ class GpuCalibrator:
     def _filters(self, ckx, cky, pp, ampl, M):
         torch, nb = self.torch, self.nb
         ph = self.ph
-        # reconstruction factors: M[0, i].real + sum_j Re(c_ij O_j), with O_j = outer(exp(1j (ph cky_j yy + p_j)),
-        # exp(1j ph ckx_j xx)) and c_ij = M[j+1, i] 4 / ampl_j. Re(c O) = Re(c) Re(O) - Im(c) Im(O), so the nb outer
-        # products are built once (float64, as the CPU sums them in 32-bit: largest difference 2.8e-4 measured in I30)
+        # reconstruction factors: M[0, i].real + sum_j Re(outer(exp(1j (ph cky yy + p)) M[j+1, i] 4 / ampl, exp(1j ph ckx xx)))
+        # summed in float64 (the CPU sums in 32-bit: largest difference 2.8e-4, measured in I30). Building the nb
+        # complex outer products once and combining them was measured slower (25 vs 19 ms at 512 px), so not used.
         vy = [torch.exp(1j * (np.single(ph * cky[j]).item() * self.yy_f + np.single(pp[j]).item()).to(torch.float32))
               for j in range(nb)]
         vx = [torch.exp(1j * (np.single(ph * ckx[j]).item() * self.xx_f).to(torch.float32)) for j in range(nb)]
-        re_o, im_o = [], []
-        for j in range(nb):
-            o = torch.outer(vy[j].to(torch.complex128), vx[j].to(torch.complex128))
-            re_o.append(o.real.contiguous())
-            im_o.append(o.imag.contiguous())
-            del o
         rf = []
         for i in range(self.ns):
             acc = torch.zeros((2 * self.Ny, 2 * self.Nx), dtype=torch.float64, device=self.dev)
             for j in range(nb):
-                c = complex(M[j + 1, i] * 4 / np.float64(ampl[j, 0]))
-                acc += c.real * re_o[j] - c.imag * im_o[j]
+                cyj = vy[j].to(torch.complex128) * complex(M[j + 1, i] * 4 / np.float64(ampl[j, 0]))
+                cxj = vx[j].to(torch.complex128)
+                acc += torch.outer(cyj.real, cxj.real) - torch.outer(cyj.imag, cxj.imag)
             rf.append((M[0, i].real + acc).to(torch.float32))
         rf = torch.stack(rf)
-        del re_o, im_o
         # Wiener filter
         wf = torch.zeros((2 * self.Ny, 2 * self.Nx), dtype=torch.float32, device=self.dev)
         mtot = torch.zeros_like(wf, dtype=torch.bool)

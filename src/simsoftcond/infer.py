@@ -6,7 +6,7 @@ import torch
 from scipy.ndimage import gaussian_filter
 
 from .physics import (TorchWiener, box_down, calibration_report, check_stack, merge_physics, normalize,
-                      torch_normalize, wiener_from_processor, wiener_sim)
+                      processor_kwargs, torch_normalize, wiener_from_processor, wiener_sim)
 
 D4 = [(k, f) for k in range(4) for f in (False, True)]     # the training evaluator's TTA order
 
@@ -93,37 +93,30 @@ def reconstruct(stack, model, meta, tta=8, device="cpu", channels_last=None, phy
     check_stack(stack, phys["angles"] * phys["phases"])
     if channels_last is None:
         channels_last = str(device).startswith("cuda")
-    use_gpu = calibration is not None and str(device).startswith("cuda") and gpu_wiener in ("auto", True, "on")
-    gpu_cal = calibration is None and str(device).startswith("cuda") and gpu_calibration in ("auto", True, "on")
-    if gpu_cal:
-        gphys = dict(pixel_size_um=phys["pixel_size_um"], na=phys["na"], n_immersion=phys["n"],
-                     wavelength_um=phys["wavelength_um"], angles=phys["angles"], phases=phys["phases"])
-        st = torch.as_tensor(stack, device=device)
-        raw_t = torch_normalize(st)
-        g = _gpu_calibrator(device, stack.shape[1:], gphys)(raw_t)
-        w_t = g.wiener(raw_t)
+    on_cuda = str(device).startswith("cuda")
+    gpu_cal = calibration is None and on_cuda and gpu_calibration in ("auto", True, "on")
+    gpu_reuse = calibration is not None and on_cuda and gpu_wiener in ("auto", True, "on")
+    if gpu_cal or gpu_reuse:
+        raw_t = torch_normalize(torch.as_tensor(stack, device=device))
+        if gpu_cal:
+            g = _gpu_calibrator(device, stack.shape[1:], processor_kwargs(phys))(raw_t)
+            w_t = g.wiener(raw_t)
+            calib = calibration_report(g.processor(), "calibrated on the GPU (gpucal), reconstruct_rfftw on the GPU",
+                                       phys["pixel_size_um"], phys["na"], phys["wavelength_um"])
+        else:
+            if getattr(calibration, "_softcond_torch", None) is None or calibration._softcond_torch[0] != str(device):
+                calibration._softcond_torch = (str(device), TorchWiener(calibration, device))
+            w_t = calibration._softcond_torch[1](raw_t)
+            calib = getattr(calibration, "_softcond_report", None) or calibration_report(
+                calibration, "reconstruct_rfftw (cached, GPU)", phys["pixel_size_um"], phys["na"], phys["wavelength_um"])
+        # the same layout as build_input: nine frames, then the Wiener image 2x2-mean-reduced to the raw grid
         xt = torch.cat([raw_t, torch.nn.functional.avg_pool2d(w_t[None, None], 2)[0]], 0)[None]
         wiener = w_t.cpu().numpy()
         x = None
-        calib = calibration_report(g.processor(), "calibrated on the GPU (gpucal), reconstruct_rfftw on the GPU",
-                                   phys["pixel_size_um"], phys["na"], phys["wavelength_um"])
-    elif use_gpu:
-        if getattr(calibration, "_softcond_torch", None) is None or calibration._softcond_torch[0] != str(device):
-            calibration._softcond_torch = (str(device), TorchWiener(calibration, device))
-        st = torch.as_tensor(stack, device=device)
-        raw_t = torch_normalize(st)
-        w_t = calibration._softcond_torch[1](raw_t)
-        xt = torch.cat([raw_t, torch.nn.functional.avg_pool2d(w_t[None, None], 2)[0]], 0)[None]
-        wiener = w_t.cpu().numpy()
-        x = None
-        calib = getattr(calibration, "_softcond_report", None) or calibration_report(
-            calibration, "reconstruct_rfftw (cached, GPU)", phys["pixel_size_um"], phys["na"], phys["wavelength_um"])
     else:
         raw = normalize(stack).astype(np.float32)
         if calibration is None:
-            wiener, calib = wiener_sim(raw, pixel_size_um=phys["pixel_size_um"], na=phys["na"],
-                                       n_immersion=phys["n"], wavelength_um=phys["wavelength_um"],
-                                       angles=phys["angles"], phases=phys["phases"])
+            wiener, calib = wiener_sim(raw, **processor_kwargs(phys))
         else:
             wiener, used = wiener_from_processor(calibration, raw)
             calib = getattr(calibration, "_softcond_report", None) or calibration_report(

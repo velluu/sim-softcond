@@ -63,10 +63,15 @@ use_wl = jsonNumber(info, "wavelength_um"); if (wavelength_nm > 0) use_wl = wave
 if (isNaN(px) || isNaN(use_na) || isNaN(use_wl)) exit("Could not read the weights file's optics. sim-softcond said:\n" + info);
 print("SIM_SoftCond_Calibrate: pixel " + d2s(px, 5) + " um, NA " + use_na + ", wavelength " + d2s(1000 * use_wl, 1) + " nm, " + steps + " steps");
 showStatus("sim-softcond: calibrating on " + nref + " field(s) ...");
-msg = exec(exe, "calibrate", pairs, "-w", weights, "-o", output, "--steps", "" + steps,
+errfile = getDirectory("temp") + "simsoftcond_calibrate_error.txt";
+if (File.exists(errfile)) File.delete(errfile);
+msg = exec(exe, "calibrate", pairs, "-w", weights, "-o", output, "--steps", "" + steps, "--error-file", errfile,
            "--pixel-size", d2s(px, 7), "--na", d2s(use_na, 4), "--wavelength", d2s(use_wl, 6));
 print(msg);
-if (!File.exists(output)) exit("sim-softcond calibrate did not write " + output + ". Its message:\n" + msg);
+if (!File.exists(output)) {
+    if (File.exists(errfile)) msg = msg + File.openAsString(errfile);
+    exit("sim-softcond calibrate did not write " + output + ". Its message:\n" + msg);
+}
 print("SIM_SoftCond_Calibrate: done, new weights " + output + ". Use them in SIM_SoftCond (Weights file).");
 
 function jsonNumber(text, key) {

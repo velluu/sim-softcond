@@ -50,6 +50,19 @@ def split_acquisitions(a, frames=9, order="angle-major", angles=3, phases=3):
     return a
 
 
+def open_tiff_series(path, n, shape, pixel_size_um=None):
+    """A file-backed float32 ImageJ TIFF to fill one acquisition at a time: (n, H, W) as T frames, or (H, W) when
+    n is 1. Frames not written read as zeros. Call .flush() when done."""
+    import tifffile
+    shp = tuple(shape) if n == 1 else (int(n),) + tuple(shape)
+    meta = {"axes": "YX" if n == 1 else "TYX"}
+    kw = dict(imagej=True)
+    if pixel_size_um:
+        kw["resolution"] = (1.0 / pixel_size_um, 1.0 / pixel_size_um)
+        meta["unit"] = "um"
+    return tifffile.memmap(path, shape=shp, dtype=np.float32, metadata=meta, **kw)
+
+
 def write_tiff(path, arr, pixel_size_um=None):
     """float32 ImageJ TIFF. A (T, H, W) array is a time series (FIJI shows T frames, not Z slices).
     With pixel_size_um FIJI shows the image in microns."""

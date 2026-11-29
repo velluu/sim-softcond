@@ -82,9 +82,9 @@ def load_weights(path, device="cpu", verify=True):
     code when it is opened."""
     try:
         blob = torch.load(path, map_location="cpu", weights_only=True)
-    except FileNotFoundError:
-        raise
-    except Exception as e:
+    except (OSError, MemoryError):
+        raise                                   # missing, unreadable or a folder: the access is the problem
+    except Exception as e:                      # unpickling refused, corrupt archive, not a torch file
         raise ValueError(f"{path} is not a sim-softcond weights file ({type(e).__name__})") from e
     if not isinstance(blob, dict) or blob.get("format") != WEIGHTS_FORMAT:
         raise ValueError(f"{path} is not a {WEIGHTS_FORMAT} file")

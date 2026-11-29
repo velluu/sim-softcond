@@ -35,14 +35,19 @@ def merge_physics(base, override=None):
     return out
 
 
-def check_stack(stack, frames):
-    """Raise a ValueError a user can act on if `stack` cannot be one raw SIM acquisition."""
-    if stack.ndim != 3 or stack.shape[0] != frames:
-        raise ValueError(f"expected one acquisition of {frames} raw frames, got an array of shape {stack.shape}")
-    h, w = stack.shape[1:]
+def check_frame_shape(shape, frames):
+    """Raise a ValueError a user can act on if an acquisition of this shape cannot be reconstructed."""
+    if len(shape) != 3 or shape[0] != frames:
+        raise ValueError(f"expected one acquisition of {frames} raw frames, got an array of shape {tuple(shape)}")
+    h, w = shape[1:]
     if min(h, w) < MIN_FRAME_PX:
         raise ValueError(f"frames are {h} x {w} px, the Wiener calibration needs at least "
                          f"{MIN_FRAME_PX} x {MIN_FRAME_PX} px (crop a larger region)")
+
+
+def check_stack(stack, frames):
+    """Raise a ValueError a user can act on if `stack` cannot be one raw SIM acquisition."""
+    check_frame_shape(stack.shape, frames)
     if not np.isfinite(stack).all():
         raise ValueError("the raw frames contain NaN or infinite values")
     if float(stack.max()) == float(stack.min()):
@@ -138,7 +143,9 @@ def calibrated_processor(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersio
 
 
 def wiener_from_processor(p, stack):
-    """Wiener image (2H, 2W) in [0, 1] from a calibrated processor (reconstruct_rfftw, then the training normalisation)."""
+    """Wiener image (2H, 2W) in [0, 1] from a calibrated processor (reconstruct_rfftw, then the training normalisation).
+    Returns (image, method name). The method is always reconstruct_rfftw since v0.4, the pair is kept for the
+    calibration report and for callers written against v0.3."""
     stack = np.ascontiguousarray(stack, dtype=np.float32)
     used = "reconstruct_rfftw"                     # the method the published networks were trained with, no fallback
     with contextlib.redirect_stdout(io.StringIO()):
@@ -170,12 +177,24 @@ def brightest_acquisition(acqs):
     return int(np.argmax(sig))
 
 
+def processor_kwargs(physics):
+    """The physics record of a weights file (keys pixel_size_um, na, n, wavelength_um, angles, phases) as the
+    keyword arguments of calibrated_processor, wiener_sim and GpuCalibrator."""
+    return dict(pixel_size_um=physics["pixel_size_um"], na=physics["na"], n_immersion=physics["n"],
+                wavelength_um=physics["wavelength_um"], angles=physics["angles"], phases=physics["phases"])
+
+
 def calibrate_series(acqs, physics, on="brightest", source=""):
-    """Calibrate the Wiener step once for a time-lapse (T, angles*phases, H, W) of raw acquisitions.
+    """Calibrate the Wiener step once for a time-lapse (T, angles*phases, H, W) of raw acquisitions (a single
+    (angles*phases, H, W) acquisition is accepted too).
 
     on: 'brightest' (default) or an acquisition index. Returns (processor, state, index): pass the processor to
     reconstruct(..., calibration=processor) for every acquisition, save `state` as JSON to reuse it later."""
     acqs = np.asarray(acqs)
+    if acqs.ndim == 3:
+        acqs = acqs[None]
+    if acqs.ndim != 4:
+        raise ValueError(f"expected acquisitions of shape (T, frames, H, W), got {acqs.shape}")
     if on == "brightest":
         k = brightest_acquisition(acqs)
     else:
@@ -183,22 +202,28 @@ def calibrate_series(acqs, physics, on="brightest", source=""):
         if not 0 <= k < len(acqs):
             raise ValueError(f"calibration acquisition {k} does not exist (the series has {len(acqs)})")
     check_stack(acqs[k], physics["angles"] * physics["phases"])
-    p = calibrated_processor(normalize(acqs[k]).astype(np.float32), pixel_size_um=physics["pixel_size_um"],
-                             na=physics["na"], n_immersion=physics["n"], wavelength_um=physics["wavelength_um"],
-                             angles=physics["angles"], phases=physics["phases"])
+    p = calibrated_processor(normalize(acqs[k]).astype(np.float32), **processor_kwargs(physics))
     state = calibration_state(p, physics, source=f"{source} acquisition {k}".strip())
     p._softcond_report = state["report"]
     return p, state, k
 
 
+_STATE_KEYS = ("format", "shape", "physics", "kx", "ky", "p", "ampl", "phi", "report")
+
+
 def processor_from_state(state, acq, physics):
     """A processor that reuses a saved calibration (calibration_state) on frames of the same size as `acq`."""
+    if not isinstance(state, dict) or any(k not in state for k in _STATE_KEYS):
+        missing = [k for k in _STATE_KEYS if not isinstance(state, dict) or k not in state]
+        raise ValueError(f"not a sim-softcond calibration file (missing {', '.join(missing)})")
+    if state["format"] != CAL_FORMAT:
+        raise ValueError(f"not a {CAL_FORMAT} calibration file (format {state['format']!r})")
+    acq = np.asarray(acq, dtype=np.float32)
+    check_stack(acq, physics["angles"] * physics["phases"])
     shape = [int(acq.shape[-2]), int(acq.shape[-1])]
-    if list(state.get("shape", [])) != shape:
-        raise ValueError(f"the calibration is for frames {state.get('shape')}, these are {shape[0]} x {shape[1]}")
-    p = calibrated_processor(normalize(acq).astype(np.float32), pixel_size_um=physics["pixel_size_um"],
-                             na=physics["na"], n_immersion=physics["n"], wavelength_um=physics["wavelength_um"],
-                             angles=physics["angles"], phases=physics["phases"], state=state)
+    if list(state["shape"]) != shape:
+        raise ValueError(f"the calibration is for frames {state['shape']}, these are {shape[0]} x {shape[1]}")
+    p = calibrated_processor(normalize(acq).astype(np.float32), state=state, **processor_kwargs(physics))
     p._softcond_report = state["report"]
     return p
 
@@ -250,14 +275,20 @@ def _percentile_pair_torch(x, q_low, q_high):
     import torch
     f = x.flatten().float()
     n = f.numel()
-    s = torch.sort(f).values
     out = []
     for q in (q_low, q_high):
         pos = q / 100.0 * (n - 1)
         i = int(np.floor(pos))
         j = min(i + 1, n - 1)
         t = pos - i
-        a, b = s[i].double(), s[j].double()
+        # the i-th and j-th smallest values from the near tail only (topk: measured 8 ms and no extra memory on
+        # 9 x 2048 x 2048, a full sort 21 ms and 1.3 GB)
+        if i < n // 2:
+            s = torch.topk(f, j + 1, largest=False, sorted=True).values
+            a, b = s[i].double(), s[j].double()
+        else:
+            s = torch.topk(f, n - i, largest=True, sorted=True).values          # s[k] is the (n-1-k)-th smallest
+            a, b = s[n - 1 - i].double(), s[n - 1 - j].double()
         out.append((b - (b - a) * (1 - t)) if t >= 0.5 else (a + (b - a) * t))
     return out[0].float(), out[1].float()
 

@@ -11,7 +11,11 @@
 - Weights files are loaded without running pickled code.
 - The Wiener step always uses the method the networks were trained with and stops with the cause if it fails.
 - Python API: `calibrate_series` and `processor_from_state` for time-lapse calibration, `read_any`, `split_acquisitions`, `write_tiff` at the package top level.
-- Faster GPU calibration (fewer outer products), bounded GPU memory for many frame sizes.
+- Bounded GPU memory when one process sees many frame sizes.
+- The GPU normalisation computes numpy's percentiles exactly: worst difference to the published evaluation 0.00008 dB (was 0.00027).
+- Each acquisition is written to disk as soon as it is reconstructed (low memory on long time-lapses, finished frames kept if a run stops). A blank or unusable acquisition in a series is skipped with a warning and written as a zero frame.
+- The FIJI macros show the tool's error message (`--error-file`) and never open a stale result.
+- `--debug` works after the subcommand, `--load-calibration` and `--save-calibration` cannot be combined, a malformed calibration file gives a plain error.
 - Research code (forward model, parity and cross-microscope scripts) moved out of the package.
 - BSD-3-Clause licence.
 

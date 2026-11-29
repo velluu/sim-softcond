@@ -65,23 +65,28 @@ saveAs("Tiff", rawfile);
 close();
 
 prefix = work + "out";
+// clear what an earlier run left in this folder, so a failed run cannot open a stale result
+if (File.exists(prefix + "_error.txt")) File.delete(prefix + "_error.txt");
+if (File.exists(prefix + "_sr.tif")) File.delete(prefix + "_sr.tif");
 showStatus("sim-softcond: reconstructing " + src + " ...");
 a_px = d2s(px, 7); a_na = d2s(use_na, 4); a_wl = d2s(use_wl, 6);
 if (calmode == "load file") {
     if (calfile == "" || !File.exists(calfile)) exit("Choose the calibration file to load.");
-    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--tta", "" + tta, "--order", order,
+    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
                "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, "--load-calibration", calfile);
 } else if (calmode == "once, reuse for the time-lapse") {
-    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--tta", "" + tta, "--order", order,
+    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
                "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, "--reuse-calibration",
                "--save-calibration", work + "calibration_saved.json");
 } else {
-    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--tta", "" + tta, "--order", order,
+    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
                "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl);
 }
 print(msg);
-if (!File.exists(prefix + "_sr.tif"))
+if (!File.exists(prefix + "_sr.tif")) {
+    if (File.exists(prefix + "_error.txt")) msg = msg + File.openAsString(prefix + "_error.txt");
     exit("sim-softcond did not produce an output. Its message:\n" + msg);
+}
 
 // calibration warnings (low modulation, carrier spread across angles), one per line
 warn = "";

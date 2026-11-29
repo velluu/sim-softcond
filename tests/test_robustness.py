@@ -172,3 +172,72 @@ def test_departure_map_closed_form_equals_least_squares():
     from scipy.ndimage import gaussian_filter
     ref = np.abs(gaussian_filter(sr, 3.0) - gaussian_filter((coef[0] * w + coef[1]).astype(np.float32), 3.0))
     assert np.max(np.abs(departure_map(sr, w) - ref)) < 1e-6
+
+
+# second review (2026-11-29 10:11)
+
+def _series(tmp_path, blank=()):
+    import tifffile
+    acqs = []
+    for s in range(3):
+        raw, _ = simulate_sim(make_object(256, seed=30 + s), seed=30 + s)
+        acqs.append(np.zeros_like(np.asarray(raw, np.float32)) if s in blank else np.asarray(raw, np.float32))
+    f = str(tmp_path / "series.tif")
+    tifffile.imwrite(f, np.concatenate(acqs, 0))
+    return f
+
+
+def test_debug_and_error_file_work_after_the_subcommand(tmp_path):
+    import tifffile
+    w, f, ef = _weights(tmp_path), str(tmp_path / "blank.tif"), str(tmp_path / "err.txt")
+    tifffile.imwrite(f, np.zeros((9, 128, 128), np.uint16))
+    args = ["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--tta", "1", "--device", "cpu"]
+    assert cli.main(args + ["--error-file", ef]) == 2
+    assert open(ef).read().startswith("sim-softcond: error:") and "blank" in open(ef).read()
+    with pytest.raises(cli.UserError):
+        cli.main(args + ["--debug"])
+
+
+def test_a_blank_acquisition_in_a_series_is_skipped_not_fatal(tmp_path, capsys):
+    import tifffile
+    w, f, o = _weights(tmp_path), _series(tmp_path, blank=(1,)), str(tmp_path / "o")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu"]) == 0
+    sr = tifffile.imread(o + "_sr.tif")
+    assert sr.shape == (3, 256, 256) and sr[1].max() == 0 and sr[0].max() > 0 and sr[2].max() > 0
+    assert "acquisition 1: skipped" in open(o + "_warnings.txt").read()
+    f2 = _series(tmp_path, blank=(0, 1, 2))
+    assert cli.main(["recon", f2, "-w", w, "-o", o + "b", "--tta", "1", "--device", "cpu"]) == 2
+    assert "every acquisition was skipped" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("content", ['["not", "a", "dict"]', '{"format": "sim-softcond-calibration-v1"}', "not json"])
+def test_a_bad_calibration_file_is_one_line(tmp_path, capsys, content):
+    w, f, cal = _weights(tmp_path), _series(tmp_path), str(tmp_path / "cal.json")
+    open(cal, "w").write(content)
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--device", "cpu", "--load-calibration", cal]) == 2
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and len(err.strip().splitlines()) == 1
+
+
+def test_load_and_save_calibration_cannot_be_combined(tmp_path):
+    with pytest.raises(SystemExit):
+        cli.main(["recon", "x.tif", "-w", "w.pt", "--load-calibration", "a.json", "--save-calibration", "b.json"])
+
+
+def test_series_api_accepts_one_acquisition_and_checks_saved_state_input():
+    raw, _ = simulate_sim(make_object(256, seed=8), seed=8)
+    raw = np.asarray(raw, np.float32)
+    phys = dict(pixel_size_um=P.RAW_PX_UM, na=P.TRAIN_NA, n=P.TRAIN_N, wavelength_um=P.TRAIN_LAM_UM, angles=3, phases=3)
+    p, state, k = P.calibrate_series(raw, phys)                      # (9, H, W) is one acquisition
+    assert k == 0
+    bad = raw.copy()
+    bad[0, 0, 0] = np.nan
+    with pytest.raises(ValueError, match="NaN"):
+        P.processor_from_state(state, bad, phys)
+
+
+def test_weights_path_that_is_a_folder_reports_the_access_problem(tmp_path, capsys):
+    with pytest.raises(OSError):
+        load_weights(str(tmp_path))
+    assert cli.main(["info", str(tmp_path)]) == 2
+    assert "not a sim-softcond weights file" not in capsys.readouterr().err

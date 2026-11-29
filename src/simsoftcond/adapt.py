@@ -19,7 +19,7 @@ import torch.nn as nn
 
 from .infer import build_input
 from .model import WEIGHTS_FORMAT, tensor_sha256
-from .physics import check_stack, merge_physics, normalize, wiener_sim
+from .physics import check_stack, merge_physics, normalize, processor_kwargs, wiener_sim
 
 
 class WeightedL1(nn.Module):
@@ -61,8 +61,7 @@ def prepare_pair(stack, reference, meta, physics=None):
     if ref.shape != (2 * stack.shape[1], 2 * stack.shape[2]):
         raise ValueError(f"reference {ref.shape} must be twice the raw frame size {stack.shape[1:]}")
     raw = normalize(stack).astype(np.float32)
-    w, _ = wiener_sim(raw, pixel_size_um=phys["pixel_size_um"], na=phys["na"], n_immersion=phys["n"],
-                      wavelength_um=phys["wavelength_um"], angles=phys["angles"], phases=phys["phases"])
+    w, _ = wiener_sim(raw, **processor_kwargs(phys))
     return build_input(raw, w), normalize(ref).astype(np.float32)[None]
 
 

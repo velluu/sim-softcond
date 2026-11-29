@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sim-softcond"
-version = "0.4.0"
+dynamic = ["version"]
 description = "Deep-learning 2D-SIM reconstruction conditioned on a noisy-calibrated Wiener image, with diagnostics"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -24,6 +24,9 @@ test = ["pytest>=7"]
 
 [project.scripts]
 sim-softcond = "simsoftcond.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "simsoftcond.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
