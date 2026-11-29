@@ -35,6 +35,35 @@ def read_any(path):
     return np.asarray(a, dtype=np.float32)
 
 
+_UNIT_UM = {"micron": 1.0, "microns": 1.0, "um": 1.0, "\u00b5m": 1.0, "\u03bcm": 1.0, "nm": 1e-3, "nanometer": 1e-3,
+            "nanometers": 1e-3, "mm": 1e3}
+
+
+def read_pixel_size(path):
+    """The pixel size in um a TIFF stores (OME PhysicalSizeX, or the ImageJ resolution with its unit, the same units the
+    FIJI macro reads), or None for other files, a missing or unknown unit, or anything unreadable."""
+    if os.path.splitext(path)[1].lower() not in (".tif", ".tiff"):
+        return None
+    try:
+        import re
+        import tifffile
+        with tifffile.TiffFile(path) as t:
+            if t.is_ome and t.ome_metadata:
+                m = re.search(r'PhysicalSizeX="([^"]+)"', t.ome_metadata)
+                u = re.search(r'PhysicalSizeXUnit="([^"]+)"', t.ome_metadata)
+                scale = _UNIT_UM.get((u.group(1) if u else "\u00b5m").lower())
+                if m and scale:
+                    return float(m.group(1)) * scale
+            if t.is_imagej:
+                scale = _UNIT_UM.get(str((t.imagej_metadata or {}).get("unit", "")).lower())
+                tag = t.pages[0].tags.get("XResolution")
+                if scale and tag and tag.value[0] > 0:
+                    return tag.value[1] / tag.value[0] * scale
+    except Exception:                              # metadata is a hint: never let it stop a run
+        return None
+    return None
+
+
 def split_acquisitions(a, frames=9, order="angle-major", angles=3, phases=3):
     """Any of (frames, H, W), (T, frames, H, W), (T*frames, H, W) -> (T, frames, H, W).
 

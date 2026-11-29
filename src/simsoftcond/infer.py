@@ -1,4 +1,5 @@
 """Reconstruction: raw 9-frame SIM stack -> super-resolved image plus diagnostics."""
+import numbers
 from collections import OrderedDict
 
 import numpy as np
@@ -88,6 +89,8 @@ def reconstruct(stack, model, meta, tta=8, device="cpu", channels_last=None, phy
 
     Returns dict(sr, wiener, tta_std, departure, calibration, input) where sr is the
     clipped mean of the TTA predictions, exactly as the published evaluation computes it."""
+    if isinstance(tta, bool) or not isinstance(tta, numbers.Integral) or not 1 <= tta <= 8:
+        raise ValueError(f"tta must be 1 to 8 (flips and rotations averaged), got {tta!r}")
     phys = merge_physics(meta["physics"], physics)
     stack = np.asarray(stack, dtype=np.float32)
     check_stack(stack, phys["angles"] * phys["phases"])
@@ -132,8 +135,10 @@ def reconstruct(stack, model, meta, tta=8, device="cpu", channels_last=None, phy
     with torch.no_grad():
         preds = tta_predictions(model, xt, n=tta, scale=meta["scale"])
     sr = np.clip(preds.mean(0), 0.0, 1.0).astype(np.float32)
+    if x is None:                                  # the GPU path built the input on the device
+        x = xt.float().cpu().numpy()[0]
     if not diagnostics:
         return dict(sr=sr, wiener=wiener, tta_std=None, departure=None, calibration=calib, input=x)
     tta_std = preds.std(0).astype(np.float32) if len(preds) > 1 else np.zeros_like(sr)
     return dict(sr=sr, wiener=wiener, tta_std=tta_std, departure=departure_map(sr, wiener),
-                calibration=calib, input=x if x is not None else xt.float().cpu().numpy()[0])
+                calibration=calib, input=x)

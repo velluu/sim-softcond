@@ -33,3 +33,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "simsoftcond._vendor.napari_sim_processor" = ["LICENSE"]
+"simsoftcond._vendor" = ["README.md"]

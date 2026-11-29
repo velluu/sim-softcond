@@ -49,7 +49,8 @@ def test_torch_normalize_matches_numpy_at_any_size(shape):
 def test_gpu_path_reconstructs_frames_above_the_quantile_limit():
     torch.manual_seed(0)
     m = UNetSR(in_ch=10, base=16, scale=2).eval().cuda()
-    raw, _ = simulate_sim(make_object(2 * 1376, seed=2), seed=2)       # 9 x 1376 x 1376 > 2**24 elements
+    small, _ = simulate_sim(make_object(2 * 344, seed=2), seed=2)
+    raw = np.tile(np.asarray(small, np.float32), (1, 4, 4))             # 9 x 1376 x 1376 > 2**24 elements (tiled: fast)
     r = reconstruct(raw, m, _meta(m), tta=1, device="cuda", diagnostics=False)
     assert r["sr"].shape == (2752, 2752) and np.isfinite(r["sr"]).all()
     assert r["calibration"]["method"].startswith("calibrated on the GPU")

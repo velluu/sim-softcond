@@ -62,6 +62,10 @@ def check_optics(physics):
                          "(at the sample, in um), NA and wavelength")
 
 
+DEFAULT_PHYSICS = dict(pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n=TRAIN_N, wavelength_um=TRAIN_LAM_UM,
+                       angles=TRAIN_ANGLES, phases=TRAIN_PHASES)
+
+
 def merge_physics(base, override=None):
     """The weights file's physics with the non-None values of `override` on top."""
     out = dict(base)
@@ -114,7 +118,13 @@ def box_down(w):
 def _processor_class():
     # the vendored module prints 'pytorch found' at import: keep the CLI output clean
     with contextlib.redirect_stdout(io.StringIO()):
+        from ._vendor.napari_sim_processor.processors import baseSimProcessor as B
         from ._vendor.napari_sim_processor.processors.convSimProcessor import ConvSimProcessor
+    # Its import also switches on whatever it finds: torch (it then allocates arrays on the GPU even for --device cpu),
+    # pyfftw (a different FFT), OpenCV and CuPy. sim-softcond uses only its numpy path, the one the networks were
+    # trained and evaluated with, so pin that: no GPU memory for a CPU run and the same FFT on every machine.
+    B.pytorch = B.cupy = B.opencv = False
+    B.fft = np.fft
     return ConvSimProcessor
 
 
@@ -251,7 +261,9 @@ def calibrate_series(acqs, physics, on="brightest", source=""):
     (angles*phases, H, W) acquisition is accepted too).
 
     on: 'brightest' (default) or an acquisition index. Returns (processor, state, index): pass the processor to
-    reconstruct(..., calibration=processor) for every acquisition, save `state` as JSON to reuse it later."""
+    reconstruct(..., calibration=processor) for every acquisition, save `state` as JSON to reuse it later.
+    physics: a weights file's record (meta["physics"]) or any part of it, on top of the training defaults."""
+    physics = merge_physics(DEFAULT_PHYSICS, physics)              # the same checks as the CLI (unit slips)
     acqs = np.asarray(acqs)
     if acqs.ndim == 3:
         acqs = acqs[None]
@@ -263,7 +275,8 @@ def calibrate_series(acqs, physics, on="brightest", source=""):
     else:
         k = int(on)
         if not 0 <= k < len(acqs):
-            raise ValueError(f"calibration acquisition {k} does not exist (the series has {len(acqs)})")
+            raise ValueError(f"calibration acquisition index {k} does not exist (the series has {len(acqs)}, "
+                             f"indices 0 to {len(acqs) - 1})")
     check_stack(acqs[k], physics["angles"] * physics["phases"])
     p = calibrated_processor(normalize(acqs[k]).astype(np.float32), **processor_kwargs(physics))
     state = calibration_state(p, physics, source=f"{source} acquisition {k + 1} of {len(acqs)}".strip())
@@ -303,6 +316,7 @@ def processor_from_state(state, acqs, physics):
     """A processor that reuses a saved calibration (calibration_state) for acquisitions of the frame size of `acqs`
     (one (frames, H, W) acquisition or a (T, frames, H, W) series). Only the frame size matters: the filters are
     rebuilt from the saved values on the first usable acquisition, so blank or NaN acquisitions do no harm."""
+    physics = merge_physics(DEFAULT_PHYSICS, physics)
     _check_state(state, physics)
     frames = physics["angles"] * physics["phases"]
     if not hasattr(acqs, "ndim"):                  # nested lists. Arrays, h5py and zarr data are indexed lazily

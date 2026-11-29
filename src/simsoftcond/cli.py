@@ -99,14 +99,17 @@ def _resolve_weights(w):
 
 def cmd_recon(a):
     from .infer import reconstruct
-    from .io import open_tiff_series, read_any, split_acquisitions
+    from .io import open_tiff_series, read_any, read_pixel_size, split_acquisitions
     from .model import load_weights
     from .physics import calibrate_series, check_frame_shape, merge_physics, processor_from_state
     dev = _device(a.device)
-    if a.calibrate_on != "brightest" and not (a.reuse_calibration or a.save_calibration):
-        raise UserError("--calibrate-on needs --reuse-calibration or --save-calibration (without them every "
-                        "acquisition is calibrated on its own frames)")
-    out = a.output or os.path.splitext(a.input)[0] + "_softcond"
+    if a.calibrate_on != "brightest" and (a.load_calibration or not (a.reuse_calibration or a.save_calibration)):
+        raise UserError("--calibrate-on needs --reuse-calibration or --save-calibration and cannot go with "
+                        "--load-calibration (the loaded file already says where its calibration came from)")
+    stem = os.path.splitext(os.path.basename(a.input))[0] + "_softcond"
+    out = a.output or os.path.join(os.path.dirname(a.input), stem)
+    if a.output and (a.output.endswith(("/", os.sep) + ((os.altsep,) if os.altsep else ())) or os.path.isdir(a.output)):
+        out = os.path.join(a.output, stem)         # -o a folder: <folder>/<input name>_softcond_sr.tif ...
     _check_folder(out, "the results (-o)")
     for opt, path in (("--save-calibration", a.save_calibration), ("--error-file", a.error_file)):
         if path:
@@ -142,9 +145,21 @@ def cmd_recon(a):
     def warn(msg):
         warns.append(msg)
         print(f"WARNING {msg}", file=sys.stderr)
-    if a.pixel_size and abs(a.pixel_size - phys["pixel_size_um"]) / phys["pixel_size_um"] > 0.05:
-        warn(f"pixel size {a.pixel_size} um differs from the training data ({phys['pixel_size_um']} um): the "
-             "network sees a different sampling than it learned")
+    # the pixel size: --pixel-size, else the one the input file stores (as the FIJI macro does), else the weights'
+    file_px, px_from = read_pixel_size(a.input), "--pixel-size" if a.pixel_size else "the weights file"
+    if a.pixel_size and file_px and abs(file_px - a.pixel_size) / a.pixel_size > 0.05:
+        warn(f"the input file says {file_px:.5g} um per pixel, --pixel-size gives {a.pixel_size} um (used)")
+    elif not a.pixel_size and file_px:
+        try:
+            merge_physics(phys, dict(override, pixel_size_um=file_px))
+            override["pixel_size_um"], px_from = file_px, "the input file"
+        except ValueError as e:
+            warn(f"the input file's pixel size ({file_px:.5g} um) is not usable, so {phys['pixel_size_um']} um from "
+                 f"the weights file is used: {e}. Give --pixel-size")
+    px_in = override["pixel_size_um"]
+    if px_in and abs(px_in - phys["pixel_size_um"]) / phys["pixel_size_um"] > 0.05:
+        warn(f"pixel size {px_in:.5g} um differs from the training data ({phys['pixel_size_um']} um): the network "
+             "sees a different sampling than it learned")
     phys = merge_physics(phys, override)
     px = phys["pixel_size_um"]
     proc, cal_mode = None, "every acquisition calibrated on its own frames"
@@ -221,7 +236,8 @@ def cmd_recon(a):
         steady = times[1:] if len(times) > 1 else times
         with open(part["calibration"], "w") as fh:
             json.dump(dict(weights=meta["name"], structure=meta["structure"], tta=a.tta, device=dev,
-                           calibration_mode=cal_mode, physics=phys, warnings=warns, skipped=skipped,
+                           calibration_mode=cal_mode, physics=phys, pixel_size_from=px_from, warnings=warns,
+                           skipped=skipped,
                            ms_per_acquisition=dict(first=1000 * times[0],
                                                    median_after_first=1000 * float(np.median(steady))),
                            # one record per acquisition (null if skipped), or the one shared record when a
@@ -246,6 +262,7 @@ def cmd_recon(a):
             else:
                 print(f"the {done} finished acquisition(s) are kept in {part['sr']}", file=sys.stderr)
     print(f"{n_acq} acquisition(s){f', {len(skipped)} skipped' if skipped else ''}, {h}x{w} -> {2 * h}x{2 * w}, "
+          f"pixel {px:.5g} um ({px_from}), "
           f"model {meta['name']}, TTA {a.tta}, {dev}, {time.time() - t0:.1f} s, "
           f"{1000 * float(np.median(steady)):.0f} ms per acquisition after the first, calibration: {cal_mode}")
     print("wrote " + ", ".join(final.values()))
@@ -321,12 +338,13 @@ def cmd_calibrate(a):
     override = dict(pixel_size_um=a.pixel_size, wavelength_um=a.wavelength, na=a.na)
     merge_physics(phys, override)                                  # a unit slip stops here, before any work
     pd = glob.escape(a.pairs)
-    refs = sorted(glob.glob(os.path.join(pd, "*_ref.tif")) + glob.glob(os.path.join(pd, "*_ref.tiff")))
+    ref_name = re.compile(r"_ref\.tiff?$", re.IGNORECASE)        # f1_ref.TIF as well (raw files match any case too)
+    refs = sorted(f for f in glob.glob(os.path.join(pd, "*")) if ref_name.search(f) and os.path.isfile(f))
     if not refs:
         raise UserError(f"no <field>_ref.tif in {a.pairs}")
     pairs, fields = [], 0
     for rp in refs:
-        field = os.path.basename(rp).rsplit("_ref.", 1)[0]
+        field = ref_name.sub("", os.path.basename(rp))
         raws = sorted(f for f in glob.glob(os.path.join(pd, f"{glob.escape(field)}_raw*"))
                       if f.lower().endswith((".tif", ".tiff")))
         if not raws:
