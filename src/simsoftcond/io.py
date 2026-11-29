@@ -1,0 +1,59 @@
+"""Reading raw SIM stacks and writing calibrated TIFFs that FIJI opens with the right pixel size."""
+import os
+
+import numpy as np
+
+
+def read_any(path):
+    """TIFF (.tif/.tiff), MRC (.mrc, needs mrcfile) or NumPy (.npy) -> float32 array."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".tif", ".tiff"):
+        import tifffile
+        a = tifffile.imread(path)
+    elif ext == ".mrc":
+        try:
+            import mrcfile
+        except ImportError as e:
+            raise ImportError("reading .mrc needs: pip install mrcfile") from e
+        with mrcfile.open(path, permissive=True) as m:
+            a = np.array(m.data)
+    elif ext == ".npy":
+        a = np.load(path)
+    else:
+        raise ValueError(f"unsupported file type {ext!r} (use .tif, .tiff, .mrc or .npy)")
+    return np.asarray(a, dtype=np.float32)
+
+
+def split_acquisitions(a, frames=9, order="angle-major", angles=3, phases=3):
+    """Any of (frames, H, W), (T, frames, H, W), (T*frames, H, W) -> (T, frames, H, W).
+
+    order: 'angle-major' (all phases of angle 1, then angle 2, ...; BioSR and most
+    commercial systems) or 'phase-major' (all angles at phase 1, then phase 2, ...),
+    which is reordered to angle-major."""
+    a = np.asarray(a)
+    if a.ndim == 2:
+        raise ValueError("got a single 2D image: sim-softcond needs the raw SIM frames "
+                         f"({frames} per acquisition), not a reconstructed image")
+    if a.ndim == 3:
+        if a.shape[0] % frames:
+            raise ValueError(f"{a.shape[0]} frames is not a multiple of {frames}")
+        a = a.reshape(-1, frames, *a.shape[1:])
+    elif a.ndim != 4 or a.shape[1] != frames:
+        raise ValueError(f"cannot read shape {a.shape} as acquisitions of {frames} frames")
+    if order == "phase-major":
+        idx = [p * angles + an for an in range(angles) for p in range(phases)]
+        a = a[:, idx]
+    elif order != "angle-major":
+        raise ValueError(f"unknown frame order {order!r}")
+    return a
+
+
+def write_tiff(path, arr, pixel_size_um=None):
+    """float32 ImageJ TIFF; with pixel_size_um FIJI shows the image in microns."""
+    import tifffile
+    arr = np.asarray(arr, dtype=np.float32)
+    kw = dict(imagej=True)
+    if pixel_size_um:
+        kw["resolution"] = (1.0 / pixel_size_um, 1.0 / pixel_size_um)
+        kw["metadata"] = {"unit": "um", "axes": "ZYX" if arr.ndim == 3 else "YX"}
+    tifffile.imwrite(path, arr, **kw)

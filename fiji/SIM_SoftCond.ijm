@@ -1,0 +1,127 @@
+// SIM_SoftCond.ijm (v0.2) - run sim-softcond on a raw SIM stack from FIJI / ImageJ.
+//
+// Install: Plugins > Macros > Install... and pick this file (or copy it into
+// Fiji.app/plugins/Macros/ and restart). It then appears under Plugins > Macros.
+// Needs sim-softcond installed (pip install sim-softcond). Give the full path of the
+// sim-softcond executable below if it is not on the PATH FIJI sees.
+//
+// Input: a raw stack file, or (leave the file empty) the active image. 9 frames per
+// acquisition, angle-major (all phases of angle 1, then angle 2, then angle 3). A time-lapse
+// is T x 9 frames.
+// Optics: pixel size 0 = read from the image (Image > Properties), else the weights file's value.
+// NA 0 and wavelength 0 = the weights file's values. The weights file stores the optics it was
+// trained with (sim-softcond info W.pt). A pixel size more than 5 % from it is warned about.
+// Calibration: "every acquisition" calibrates the Wiener step on each acquisition's own frames
+// (the published evaluation). "once, reuse" calibrates on the brightest acquisition and reuses it for
+// the whole time-lapse (fast, saved to the output folder as calibration_saved.json). "load file"
+// reuses a calibration saved earlier.
+// Headless: ImageJ-linux64 --headless --console --run SIM_SoftCond.ijm 'exe="...",weights="...",input="...",
+//   tta=8,order="angle-major",pixel_um=0,na=0,wavelength_nm=0,calmode="every acquisition",calfile="",diag=true,outdir="..."'
+
+#@ String (label="sim-softcond executable", value="sim-softcond") exe
+#@ File (label="Weights file (.pt)", style="file") weights
+#@ File (label="Raw stack (empty = active image)", style="file", required=false) input
+#@ Integer (label="Test-time averages (1 to 8, 1 = fastest)", value=8, min=1, max=8) tta
+#@ String (label="Frame order", choices={"angle-major", "phase-major"}) order
+#@ Double (label="Raw pixel size at the sample, um (0 = from the image)", value=0) pixel_um
+#@ Double (label="Objective NA (0 = from the weights)", value=0) na
+#@ Double (label="Emission wavelength, nm (0 = from the weights)", value=0) wavelength_nm
+#@ String (label="Wiener calibration", choices={"every acquisition", "once, reuse for the time-lapse", "load file"}) calmode
+#@ File (label="Calibration file (load file only)", style="file", required=false) calfile
+#@ Boolean (label="Also open diagnostics (Wiener, TTA spread, departure)", value=true) diag
+#@ File (label="Output folder (empty = temporary folder)", style="directory", required=false) outdir
+
+if (input != "" && File.exists(input)) open(input);
+if (nImages == 0) exit("Open the raw SIM stack first, or choose a raw stack file.");
+src = getTitle();
+if (nSlices % 9 != 0) exit("The stack has " + nSlices + " frames, not a multiple of 9.");
+
+// optics: the weights file's values, the image's pixel size, then the dialog's overrides
+info = exec(exe, "info", weights);
+w_px = jsonNumber(info, "pixel_size_um");
+w_na = jsonNumber(info, "na");
+w_wl = jsonNumber(info, "wavelength_um");
+if (isNaN(w_px) || isNaN(w_na) || isNaN(w_wl)) exit("Could not read the weights file's optics. sim-softcond said:\n" + info);
+px = w_px; px_from = "weights file";
+img_px = imagePixelUm();
+if (pixel_um > 0) { px = pixel_um; px_from = "dialog"; }
+else if (img_px > 0) { px = img_px; px_from = "image metadata"; }
+else print("SIM_SoftCond: WARNING the image has no pixel size (Image > Properties), using the weights file's " + w_px + " um");
+use_na = w_na; if (na > 0) use_na = na;
+use_wl = w_wl; if (wavelength_nm > 0) use_wl = wavelength_nm / 1000;
+if (abs(px - w_px) / w_px > 0.05)
+    print("SIM_SoftCond: WARNING pixel size " + d2s(px, 5) + " um (" + px_from + ") differs from the training " + w_px + " um by " + d2s(100 * abs(px - w_px) / w_px, 1) + " %");
+print("SIM_SoftCond: pixel " + d2s(px, 5) + " um (" + px_from + "), NA " + use_na + ", wavelength " + d2s(1000 * use_wl, 1) + " nm, calibration: " + calmode);
+
+if (outdir == "" || !File.isDirectory(outdir)) {
+    work = getDirectory("temp") + "simsoftcond_" + getTime() + File.separator;
+    File.makeDirectory(work);
+} else {
+    work = outdir + File.separator;
+}
+rawfile = work + "raw.tif";
+run("Duplicate...", "title=simsoftcond_raw duplicate");
+saveAs("Tiff", rawfile);
+close();
+
+prefix = work + "out";
+showStatus("sim-softcond: reconstructing " + src + " ...");
+a_px = d2s(px, 7); a_na = d2s(use_na, 4); a_wl = d2s(use_wl, 6);
+if (calmode == "load file") {
+    if (calfile == "" || !File.exists(calfile)) exit("Choose the calibration file to load.");
+    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--tta", "" + tta, "--order", order,
+               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, "--load-calibration", calfile);
+} else if (calmode == "once, reuse for the time-lapse") {
+    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--tta", "" + tta, "--order", order,
+               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, "--reuse-calibration",
+               "--save-calibration", work + "calibration_saved.json");
+} else {
+    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--tta", "" + tta, "--order", order,
+               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl);
+}
+print(msg);
+if (!File.exists(prefix + "_sr.tif"))
+    exit("sim-softcond did not produce an output. Its message:\n" + msg);
+
+// calibration warnings (low modulation, carrier spread across angles), one per line
+warn = "";
+if (File.exists(prefix + "_warnings.txt")) warn = String.trim(File.openAsString(prefix + "_warnings.txt"));
+if (warn != "") {
+    print("SIM_SoftCond: CALIBRATION WARNINGS\n" + warn);
+    if (getInfo("java.awt.headless") != "true")
+        showMessage("sim-softcond calibration warnings", warn + "\n \nThe Wiener channel may be unreliable: check the frame order, pixel size, NA and wavelength.");
+} else print("SIM_SoftCond: calibration warnings: none");
+
+open(prefix + "_sr.tif");
+rename(src + " sim-softcond SR");
+run("Enhance Contrast", "saturated=0.35");
+print("SIM_SoftCond: opened " + getTitle() + " " + getWidth() + "x" + getHeight() + "x" + nSlices + ", pixel " + d2s(imagePixelUm(), 5) + " um");
+if (diag) {
+    names = newArray("wiener", "tta_std", "departure");
+    labels = newArray("Wiener (physics prior)", "TTA spread", "departure from Wiener");
+    for (i = 0; i < names.length; i++) {
+        if (!File.exists(prefix + "_" + names[i] + ".tif")) continue;
+        open(prefix + "_" + names[i] + ".tif");
+        rename(src + " " + labels[i]);
+        run("Enhance Contrast", "saturated=0.35");
+    }
+}
+print("SIM_SoftCond: done, calibration report " + prefix + "_calibration.json");
+
+function imagePixelUm() {
+    getPixelSize(unit, pw, ph);
+    u = toLowerCase(unit);
+    if (u == "micron" || u == "microns" || u == "um" || u == fromCharCode(181) + "m" || u == fromCharCode(956) + "m") return pw;
+    if (u == "nm" || u == "nanometer" || u == "nanometers") return pw / 1000;
+    if (u == "mm") return pw * 1000;
+    return 0;
+}
+
+function jsonNumber(text, key) {
+    i = indexOf(text, "\"" + key + "\"");
+    if (i < 0) return NaN;
+    j = indexOf(text, ":", i);
+    k = j + 1;
+    while (k < lengthOf(text) && indexOf(",}\n", substring(text, k, k + 1)) < 0) k++;
+    return parseFloat(String.trim(substring(text, j + 1, k)));
+}
