@@ -1,0 +1,109 @@
+name: installers
+
+# Builds the three downloads and runs each installer on a clean machine of its OS: install (CPU PyTorch), run the
+# program the way the FIJI menu entry calls it, reconstruct with a short weights name, uninstall.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the downloads
+        run: |
+          pip install uv
+          bash installer/build.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: downloads
+          path: |
+            dist/sim-softcond-*
+            dist/SHA256SUMS-*
+
+  install:
+    needs: build
+    name: install on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: downloads
+          path: dl
+
+      - name: Install (macOS, Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p "$HOME/Fake Fiji/jars" "$HOME/Fake Fiji/scripts"
+          cd dl
+          if [ "$RUNNER_OS" = "macOS" ]; then unzip -q sim-softcond-*-macos.zip && cd sim-softcond-*-macos
+          else tar xzf sim-softcond-*-linux.tar.gz && cd sim-softcond-*-linux; fi
+          bash install.sh --cpu --yes --fiji "$HOME/Fake Fiji"
+
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force "$HOME\Fake Fiji\jars", "$HOME\Fake Fiji\scripts" | Out-Null
+          Set-Location dl
+          Expand-Archive (Get-ChildItem sim-softcond-*-windows.zip).FullName -DestinationPath .
+          Set-Location (Get-ChildItem -Directory sim-softcond-*-windows).FullName
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Cpu -Fiji "$HOME\Fake Fiji"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Run it the way the FIJI menu entry does
+        shell: bash
+        run: |
+          M="$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond/Reconstruct.ijm"
+          test -f "$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond/Calibrate_to_my_microscope.ijm"
+          EXE="$(grep -o 'value="[^"]*") exe' "$M" | sed 's/^value="//; s/") exe$//')"
+          W="$(grep -o 'style="file", value="[^"]*") weights' "$M" | sed 's/.*value="//; s/") weights$//')"
+          echo "program: $EXE"; echo "weights: $W"
+          "$EXE" info "$W" | grep -q '"format": "sim-softcond-weights-v1"'
+          PYDIR="$(dirname "$EXE")"
+          if [ -x "$PYDIR/python.exe" ]; then PY="$PYDIR/python.exe"; else PY="$PYDIR/python"; fi
+          "$PY" -c "import tifffile, numpy as np; from simsoftcond.simulate import make_object, simulate_sim; tifffile.imwrite('sim.tif', np.asarray(simulate_sim(make_object(256, seed=3), seed=3)[0], np.float32))"
+          "$EXE" recon sim.tif -w "$W" -o fiji --tta 1 --error-file fiji_error.txt
+          test -f fiji_sr.tif && test ! -f fiji_error.txt
+
+      - name: The terminal command with a short weights name (macOS, Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then P="$HOME/Library/Application Support/sim-softcond"; else P="$HOME/.local/share/sim-softcond"; fi
+          "$P/bin/sim-softcond" recon sim.tif -w CCPs-b16-robust -o cli --tta 1
+          test -f cli_sr.tif
+
+      - name: The terminal command with a short weights name (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          & "$env:LOCALAPPDATA\sim-softcond\bin\sim-softcond.cmd" recon sim.tif -w CCPs-b16-robust -o cli --tta 1
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path cli_sr.tif)) { exit 1 }
+          $p = [Environment]::GetEnvironmentVariable("Path", "User")
+          if (($p -split ";") -notcontains "$env:LOCALAPPDATA\sim-softcond\bin") { Write-Host "bin not on the user PATH"; exit 1 }
+
+      - name: Uninstall (macOS, Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then P="$HOME/Library/Application Support/sim-softcond"; else P="$HOME/.local/share/sim-softcond"; fi
+          bash "$P/uninstall.sh" --yes < /dev/null
+          test ! -e "$P" && test ! -e "$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond"
+
+      - name: Uninstall (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\sim-softcond\uninstall.ps1" -Yes
+          if (Test-Path "$env:LOCALAPPDATA\sim-softcond") { Write-Host "install folder left"; exit 1 }
+          if (Test-Path "$HOME\Fake Fiji\scripts\Plugins\SIM_SoftCond") { Write-Host "FIJI entries left"; exit 1 }
+          $p = [Environment]::GetEnvironmentVariable("Path", "User")
+          if (($p -split ";") -contains "$env:LOCALAPPDATA\sim-softcond\bin") { Write-Host "PATH entry left"; exit 1 }
