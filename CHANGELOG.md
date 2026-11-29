@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.3 (2026-11-29)
+
+Installer fixes from the independent check of 0.5.2. The Python package is unchanged apart from its version.
+
+- Windows: the message for a FIJI you cannot write into now gives a command that runs as written (`powershell -ExecutionPolicy Bypass -File ...`). 0.5.2 named the .ps1 alone, which Windows' default settings do not run.
+- macOS and Linux: a } in the install folder's path (for example "Lab {2026}") no longer breaks short weights names such as `-w CCPs-b16-robust` in the `sim-softcond` command. The same message on these systems names the full path of `sim-softcond-add-to-fiji`.
+- Windows: an install folder or unpacked download whose path contains [ or ] is refused with a message (PowerShell reads them as wildcards), before anything is created.
+- The READMEs in the downloads name matplotlib's font cache, the one thing outside the install folder that is not removed (it is shared with other programs).
+- CI: every condition of the read-only FIJI test stops the run when it fails (0.5.2's form could not fail), the Linux install folder has { } in its name, and the Windows refusal of [ ] is tested.
+
 ## 0.5.2 (2026-11-29)
 
 Installer fixes from the independent check of 0.5.1. The Python package is unchanged apart from its version.

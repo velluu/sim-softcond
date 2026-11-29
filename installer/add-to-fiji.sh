@@ -53,7 +53,7 @@ add_one() {
 done_list=()
 for f in "${found[@]}"; do
   if add_one "$f"; then done_list+=("$f")
-  else echo "FIJI: cannot write into $f (no permission), skipped. A FIJI in your own folders works: sim-softcond-add-to-fiji /path/to/Fiji.app"
+  else echo "FIJI: cannot write into $f (no permission), skipped. A FIJI in your own folders works: \"$PREFIX/bin/sim-softcond-add-to-fiji\" /path/to/Fiji.app"
   fi
 done
 [ ${#done_list[@]} -gt 0 ] || exit 1

@@ -21,6 +21,11 @@ $Payload = Join-Path $Here "payload"
 if (-not $Prefix) { $Prefix = if ($env:SIMSOFTCOND_HOME) { $env:SIMSOFTCOND_HOME } else { Join-Path $env:LOCALAPPDATA "sim-softcond" } }
 if ((Split-Path -Leaf $Prefix) -ne "sim-softcond") { $Prefix = Join-Path $Prefix "sim-softcond" }   # the uninstaller removes only such a folder
 $Prefix = [IO.Path]::GetFullPath($Prefix)
+if ($Prefix -match '[\[\]]') {                         # PowerShell reads [ and ] in a path as a wildcard
+  Write-Host "sim-softcond cannot be installed into a folder whose path contains [ or ] ($Prefix)."
+  Write-Host "Choose another folder: powershell -ExecutionPolicy Bypass -File install.ps1 -Prefix C:\sim-softcond"; exit 1
+}
+if ($Here -match '[\[\]]') { Write-Host "Unpack the download into a folder whose path has no [ or ] ($Here), then run it again."; exit 1 }
 if ((Test-Path $Prefix) -and (Get-ChildItem -Force $Prefix | Select-Object -First 1) -and -not (Test-Path "$Prefix\install.log")) {
   Write-Host "$Prefix exists and is not a sim-softcond install. Move it away or choose another folder with -Prefix."; exit 1
 }

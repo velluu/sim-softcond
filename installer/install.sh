@@ -4,7 +4,8 @@
 # Installs, in one folder of its own: a private Python, PyTorch (the CUDA build on a Linux PC with an NVIDIA GPU,
 # else the CPU build; on a Mac it runs on the CPU), sim-softcond, the published weights, a `sim-softcond` command
 # and, when FIJI is found, the menu entries Plugins > SIM SoftCond. Nothing outside that folder is changed except
-# the FIJI menu folder and, if you agree, one line in your shell profile. Needs internet: Python and PyTorch are
+# the FIJI menu folder, if you agree one line in your shell profile, and matplotlib's font cache (shared with other
+# programs, in ~/.cache or ~/.matplotlib). Needs internet: Python and PyTorch are
 # downloaded during the install.
 #
 #   bash install.sh                      install, ask before changing the shell profile
@@ -109,7 +110,7 @@ if command -v sha256sum >/dev/null; then SUM="sha256sum"; else SUM="shasum -a 25
 # the command: the installed program with the weights folder set, so short names such as CCPs-b16-robust work
 cat > "$PREFIX/bin/sim-softcond" <<EOF
 #!/bin/sh
-export SIMSOFTCOND_WEIGHTS="\${SIMSOFTCOND_WEIGHTS:-$PREFIX/weights}"
+if [ -z "\${SIMSOFTCOND_WEIGHTS:-}" ]; then SIMSOFTCOND_WEIGHTS="$PREFIX/weights"; export SIMSOFTCOND_WEIGHTS; fi
 exec "$PREFIX/env/bin/sim-softcond" "\$@"
 EOF
 chmod +x "$PREFIX/bin/sim-softcond"

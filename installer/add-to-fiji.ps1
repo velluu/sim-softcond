@@ -57,7 +57,7 @@ foreach ($f in $found) {
     $added += $f
   } catch {
     # a FIJI installed by an administrator, for example in C:\Program Files
-    Write-Output "FIJI: cannot write into $f (no permission), skipped. A FIJI in your own folders works: sim-softcond-add-to-fiji.ps1 -Fiji C:\path\to\Fiji.app"
+    Write-Output "FIJI: cannot write into $f (no permission), skipped. A FIJI in your own folders works: powershell -ExecutionPolicy Bypass -File `"$Prefix\bin\sim-softcond-add-to-fiji.ps1`" -Fiji C:\path\to\Fiji.app"
   }
 }
 foreach ($f in $added) { Write-Output "FIJI: Plugins > SIM SoftCond added to $f (restart FIJI to see it)" }

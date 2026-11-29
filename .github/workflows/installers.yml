@@ -51,8 +51,8 @@ jobs:
             echo "P=$HOME/Library/Application Support/sim-softcond" >> "$GITHUB_ENV"
           else
             tar xzf sim-softcond-*-linux.tar.gz && cd sim-softcond-*-linux
-            bash install.sh --cpu --yes --fiji "$HOME/Fake Fiji" --prefix "$HOME/Dr O'Brien & Co | Müller ü"
-            echo "P=$HOME/Dr O'Brien & Co | Müller ü/sim-softcond" >> "$GITHUB_ENV"
+            bash install.sh --cpu --yes --fiji "$HOME/Fake Fiji" --prefix "$HOME/Dr O'Brien & Co | Müller ü {2026}"
+            echo "P=$HOME/Dr O'Brien & Co | Müller ü {2026}/sim-softcond" >> "$GITHUB_ENV"
           fi
 
       - name: Install (Windows)
@@ -118,12 +118,17 @@ jobs:
           mkdir -p "$HOME/RO Fiji/jars" "$HOME/RO Fiji/scripts" && chmod a-w "$HOME/RO Fiji/scripts"
           set +e; out="$("$P/bin/sim-softcond-add-to-fiji" "$HOME/RO Fiji" 2>&1)"; code=$?; set -e
           echo "$out"; echo "exit $code"
-          [ "$code" = 1 ] && echo "$out" | grep -q "cannot write into" && ! echo "$out" | grep -qi "permission denied"
-          ! grep -qF "RO Fiji" "$P/fiji-installed.txt"
+          if [ "$code" != 1 ]; then echo "expected exit 1"; exit 1; fi
+          if ! echo "$out" | grep -q "cannot write into"; then echo "no message about the FIJI"; exit 1; fi
+          if echo "$out" | grep -qi "permission denied"; then echo "a raw error leaked"; exit 1; fi
+          if grep -qF "RO Fiji" "$P/fiji-installed.txt"; then echo "the read-only FIJI was recorded"; exit 1; fi
           chmod u+w "$HOME/RO Fiji/scripts"
           cd dl/sim-softcond-*-*/
           set +e; out="$(bash install.sh --cpu --yes --no-fiji --prefix "$HOME/bad\"name" < /dev/null 2>&1)"; code=$?; set -e
-          echo "$out"; [ "$code" = 1 ] && echo "$out" | grep -q "cannot be installed into a folder" && test ! -e "$HOME/bad\"name"
+          echo "$out"
+          if [ "$code" != 1 ]; then echo "expected exit 1"; exit 1; fi
+          if ! echo "$out" | grep -q "cannot be installed into a folder"; then echo "no refusal message"; exit 1; fi
+          if [ -e "$HOME/bad\"name" ]; then echo "the refused folder was created"; exit 1; fi
 
       - name: Uninstall (macOS, Linux)
         if: runner.os != 'Windows'
@@ -178,3 +183,8 @@ jobs:
           if (Test-Path "$ro\scripts\Plugins") { Write-Host "something was written into the FIJI"; exit 1 }
           powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\second\sim-softcond\uninstall.ps1" -Yes
           if (Test-Path "$HOME\second\sim-softcond") { Write-Host "second install left"; exit 1 }
+          $out = powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Cpu -NoPath -NoFiji -Prefix "$HOME\lab [2026]" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 1 -or $out -notmatch "cannot be installed into a folder") { Write-Host "[ ] not refused"; exit 1 }
+          if (Test-Path -LiteralPath "$HOME\lab [2026]") { Write-Host "the refused folder was created"; exit 1 }
