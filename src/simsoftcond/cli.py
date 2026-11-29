@@ -25,6 +25,7 @@ def _device(name):
 
 
 STRUCTURES = ("CCPs", "Microtubules", "F-actin", "ER")
+IMAGE_RESULTS = ("sr", "wiener", "tta_std", "departure")
 
 
 class UserError(Exception):
@@ -74,6 +75,14 @@ def cmd_recon(a):
     acqs = split_acquisitions(read_any(a.input), frames=phys["angles"] * phys["phases"], order=a.order,
                               angles=phys["angles"], phases=phys["phases"])
     out = a.output or os.path.splitext(a.input)[0] + "_softcond"
+    keys = ("sr",) if a.no_diagnostics else IMAGE_RESULTS
+    final = {k: f"{out}_{k}.tif" for k in keys}
+    final.update(calibration=f"{out}_calibration.json", warnings=f"{out}_warnings.txt")
+    stale = [f"{out}_{k}.tif" for k in IMAGE_RESULTS] + [final["calibration"], final["warnings"]]
+    for name, path in (("input", a.input), ("--save-calibration", a.save_calibration),
+                       ("--load-calibration", a.load_calibration)):
+        if path and os.path.abspath(path) in {os.path.abspath(s) for s in stale}:
+            raise UserError(f"the output prefix {out!r} would overwrite the {name} file {path}: choose another -o")
     override = dict(pixel_size_um=a.pixel_size, wavelength_um=a.wavelength, na=a.na)
     if a.pixel_size and abs(a.pixel_size - phys["pixel_size_um"]) / phys["pixel_size_um"] > 0.05:
         print(f"WARNING: pixel size {a.pixel_size} um differs from the training data "
@@ -88,7 +97,7 @@ def cmd_recon(a):
             state = json.load(fh)
         proc = processor_from_state(state, acqs, phys)            # checks the file, needs one usable acquisition
         for k in ("pixel_size_um", "na", "wavelength_um"):
-            if abs(float(state["physics"].get(k, phys[k])) - phys[k]) > 1e-6 * max(1.0, abs(phys[k])):
+            if abs(float(state["physics"][k]) - phys[k]) > 1e-6 * max(1.0, abs(phys[k])):
                 print(f"WARNING: calibration {a.load_calibration} was made with {k} {state['physics'][k]}, "
                       f"this run uses {phys[k]}", file=sys.stderr)
         cal_mode = f"loaded from {a.load_calibration} ({state.get('source', '')})"
@@ -104,19 +113,21 @@ def cmd_recon(a):
             proc, cal_mode = None, "every acquisition calibrated on its own frames"
     if proc is None and str(dev).startswith("cuda") and a.gpu_calibration in ("auto", "on"):
         cal_mode += ", on the GPU"
-    keys = ("sr",) if a.no_diagnostics else ("sr", "wiener", "tta_std", "departure")
     n_acq, h, w = len(acqs), acqs.shape[2], acqs.shape[3]
     # Results are written under .partial names while the run goes (each acquisition as soon as it is done, low
     # memory on long time-lapses) and get their final names only when the whole run succeeded, <out>_sr.tif last.
     # Results an earlier run left under this prefix are removed first, so a failed run never leaves a result that
     # looks complete. A skipped acquisition stays a zero frame so the time axis keeps its length.
-    final = {k: f"{out}_{k}.tif" for k in keys}
-    final.update(calibration=f"{out}_calibration.json", warnings=f"{out}_warnings.txt")
     part = {k: v[:-4] + ".partial" + v[-4:] if v.endswith(".tif") else v + ".partial" for k, v in final.items()}
-    for path in [f"{out}_{k}.tif" for k in ("sr", "wiener", "tta_std", "departure")] + list(final.values())[len(keys):]:
-        _remove(path)
+    for path in stale:
+        if os.path.lexists(path):
+            try:
+                os.remove(path)
+            except OSError as e:
+                raise UserError(f"cannot remove the earlier result {path} ({e.strerror}): close it or choose "
+                                "another -o") from e
     files = {k: open_tiff_series(part[k], n_acq, (2 * h, 2 * w), px / 2) for k in keys}
-    calibs, warns, times, skipped, first_skip, done = [None] * n_acq, [], [], [], None, 0
+    calibs, shared, warns, times, skipped, first_skip, done = [None] * n_acq, None, [], [], [], None, 0
     t0 = time.time()
     ok = False
     try:
@@ -142,7 +153,10 @@ def cmd_recon(a):
                 else:
                     files[k][i] = r[k]
             done += 1
-            calibs[i] = r["calibration"]           # the shared record when a calibration is reused
+            if proc is None:
+                calibs[i] = r["calibration"]
+            elif done == 1:
+                shared = r["calibration"]
             if proc is None or done == 1:          # a reused calibration warns once
                 for wn in r["calibration"]["warnings"]:
                     msg = f"acquisition {i}: {wn}" if proc is None else f"calibration ({cal_mode}): {wn}"
@@ -156,7 +170,8 @@ def cmd_recon(a):
                            calibration_mode=cal_mode, physics=phys, warnings=warns, skipped=skipped,
                            ms_per_acquisition=dict(first=1000 * times[0],
                                                    median_after_first=1000 * float(np.median(steady))),
-                           acquisitions=calibs), fh, indent=1)
+                           # one record per acquisition (null if skipped), or the one shared calibration
+                           **(dict(acquisitions=calibs) if proc is None else dict(calibration=shared))), fh, indent=1)
         with open(part["warnings"], "w") as fh:
             fh.write("\n".join(warns) + ("\n" if warns else ""))
         ok = True
@@ -165,8 +180,7 @@ def cmd_recon(a):
             files[k].flush()
         files.clear()                              # releases the file mappings before any rename (Windows)
         if ok:
-            for k in [k for k in final if k != "sr"] + ["sr"]:
-                os.replace(part[k], final[k])
+            _publish(part, final)
         else:
             for k in ("calibration", "warnings"):
                 _remove(part[k])
@@ -181,6 +195,24 @@ def cmd_recon(a):
     print("wrote " + ", ".join(final.values()))
     if warns:
         print(f"{len(warns)} warning(s), see {final['warnings']}")
+
+
+def _publish(part, final):
+    """Give every result its final name, <out>_sr.tif last. If a rename fails, the ones already done are moved back,
+    so the folder never holds a mix of new and missing results."""
+    done = []
+    try:
+        for k in [k for k in final if k != "sr"] + ["sr"]:
+            os.replace(part[k], final[k])
+            done.append(k)
+    except OSError as e:
+        for k in done:
+            try:
+                os.replace(final[k], part[k])
+            except OSError:
+                pass
+        raise UserError(f"could not give {final[k]} its name ({e.strerror}), the results are kept as "
+                        f"{part['sr']} and the other .partial files") from e
 
 
 def _remove(path):

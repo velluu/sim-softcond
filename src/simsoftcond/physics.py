@@ -12,6 +12,7 @@ Every step here reproduces the training pipeline of the published checkpoints ex
 """
 import contextlib
 import io
+import numbers
 
 import numpy as np
 
@@ -216,6 +217,7 @@ def calibrate_series(acqs, physics, on="brightest", source=""):
         acqs = acqs[None]
     if acqs.ndim != 4:
         raise ValueError(f"expected acquisitions of shape (T, frames, H, W), got {acqs.shape}")
+    check_frame_shape(acqs.shape[1:], physics["angles"] * physics["phases"])
     if on == "brightest":
         k = brightest_acquisition(acqs)
     else:
@@ -242,8 +244,9 @@ def _check_state(state, physics):
     nb, ns = physics["angles"], physics["angles"] * physics["phases"]
     try:
         ok = (isinstance(state["physics"], dict) and isinstance(state["report"], dict)
-              and all(isinstance(state["physics"].get(k), (int, float)) and np.isfinite(state["physics"][k])
-                      and state["physics"][k] > 0 for k in ("pixel_size_um", "na", "wavelength_um"))
+              and all(isinstance(state["physics"].get(k), numbers.Real) and not isinstance(state["physics"][k], bool)
+                      and np.isfinite(state["physics"][k]) and state["physics"][k] > 0
+                      for k in ("pixel_size_um", "na", "wavelength_um"))
               and bool(np.all(np.abs(np.asarray(state["ampl"], dtype=np.float64)) > 0))
               and isinstance(state["report"].get("warnings", []), list)
               and np.asarray(state["shape"], dtype=np.int64).shape == (2,)
@@ -261,10 +264,12 @@ def processor_from_state(state, acqs, physics):
     (one (frames, H, W) acquisition or a (T, frames, H, W) series). Only the frame size matters: the filters are
     rebuilt from the saved values on the first usable acquisition, so blank or NaN acquisitions do no harm."""
     _check_state(state, physics)
-    acqs = np.asarray(acqs, dtype=np.float32)
-    acq = acqs[first_usable(acqs)] if acqs.ndim == 4 else acqs
-    acq = np.asarray(acq, dtype=np.float32)
-    check_stack(acq, physics["angles"] * physics["phases"])
+    frames = physics["angles"] * physics["phases"]
+    if np.ndim(acqs) == 4:
+        check_frame_shape(np.shape(acqs)[1:], frames)                 # the real reason before "no usable acquisition"
+        acqs = acqs[first_usable(acqs)]
+    acq = np.asarray(acqs, dtype=np.float32)                          # converts one acquisition, not the series
+    check_stack(acq, frames)
     shape = [int(acq.shape[-2]), int(acq.shape[-1])]
     if list(state["shape"]) != shape:
         raise ValueError(f"the calibration is for frames {state['shape']}, these are {shape[0]} x {shape[1]}")

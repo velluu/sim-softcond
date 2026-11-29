@@ -341,7 +341,7 @@ def test_reused_calibration_records_line_up_with_acquisitions(tmp_path):
     f = _series(tmp_path, blank=(1,))
     assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration"]) == 0
     c = json.load(open(o + "_calibration.json"))
-    assert len(c["acquisitions"]) == 3 and c["acquisitions"][1] is None and c["acquisitions"][0] == c["acquisitions"][2]
+    assert c["skipped"] == [1] and c["calibration"]["angles"]          # one shared record, skipped ones listed
 
 
 @pytest.mark.parametrize("field,value", [("na", None), ("ampl", [0.0, 0.0, 0.0])])
@@ -397,3 +397,71 @@ def test_gpu_path_skips_a_non_finite_wiener_image(monkeypatch):
     monkeypatch.setattr(gpucal.GpuCalibration, "wiener", lambda self, raw_t: torch.full((256, 256), float("nan"), device="cuda"))
     with pytest.raises(ValueError, match="not finite"):
         reconstruct(raw, m, _meta(m), tta=1, device="cuda", diagnostics=False)
+
+
+# fifth review (2026-11-29 10:46)
+
+def test_output_prefix_never_overwrites_the_input_or_a_calibration_file(tmp_path, capsys):
+    import os
+    w, f = _weights(tmp_path), _series(tmp_path)
+    o = str(tmp_path / "cell1")
+    cal = o + "_calibration.json"
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration",
+                     "--save-calibration", cal]) == 2
+    assert "would overwrite the --save-calibration file" in capsys.readouterr().err and not os.path.exists(cal)
+    src = str(tmp_path / "x_sr.tif")
+    os.replace(f, src)
+    assert cli.main(["recon", src, "-w", w, "-o", str(tmp_path / "x"), "--tta", "1", "--device", "cpu"]) == 2
+    assert os.path.exists(src)
+
+
+def test_an_earlier_result_that_cannot_be_removed_stops_the_run(tmp_path, capsys):
+    import os
+    w, f, o = _weights(tmp_path), _series(tmp_path), str(tmp_path / "o")
+    os.mkdir(o + "_sr.tif")                                           # stands in for a locked file
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu"]) == 2
+    assert "cannot remove the earlier result" in capsys.readouterr().err
+
+
+def test_a_failed_rename_leaves_no_mix_of_results(tmp_path, monkeypatch):
+    import os
+    w, f, o = _weights(tmp_path), _series(tmp_path), str(tmp_path / "o")
+    real = os.replace
+
+    def flaky(src, dst):
+        if dst.endswith("_sr.tif"):
+            raise PermissionError(13, "Permission denied")
+        return real(src, dst)
+    monkeypatch.setattr(os, "replace", flaky)
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu"]) == 2
+    finals = [p for p in os.listdir(tmp_path) if p.startswith("o_") and ".partial" not in p]
+    assert finals == [], finals
+    assert os.path.exists(o + "_sr.partial.tif")
+
+
+def test_shared_calibration_is_stored_once(tmp_path):
+    import json
+    w, o = _weights(tmp_path), str(tmp_path / "o")
+    f = _series(tmp_path, blank=(1,))
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration"]) == 0
+    c = json.load(open(o + "_calibration.json"))
+    assert "acquisitions" not in c and c["calibration"]["angles"] and c["skipped"] == [1]
+
+
+def test_calibration_state_accepts_numpy_numbers_and_refuses_bools():
+    raw, _ = simulate_sim(make_object(256, seed=12), seed=12)
+    raw = np.asarray(raw, np.float32)
+    phys = dict(pixel_size_um=P.RAW_PX_UM, na=np.float32(1.4), n=P.TRAIN_N, wavelength_um=P.TRAIN_LAM_UM,
+                angles=3, phases=3)
+    p, state, _ = P.calibrate_series(raw, phys)
+    P.processor_from_state(state, raw, phys)
+    state["physics"]["na"] = True
+    with pytest.raises(ValueError, match="not a valid"):
+        P.processor_from_state(state, raw, phys)
+
+
+def test_api_reports_small_frames_as_small():
+    raw = np.random.default_rng(0).random((2, 9, 48, 48)).astype(np.float32)
+    phys = dict(pixel_size_um=P.RAW_PX_UM, na=P.TRAIN_NA, n=P.TRAIN_N, wavelength_um=P.TRAIN_LAM_UM, angles=3, phases=3)
+    with pytest.raises(ValueError, match="48 x 48 px"):
+        P.calibrate_series(raw, phys)
