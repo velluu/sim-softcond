@@ -1,0 +1,8 @@
+772d5fc0e0167aebfb78ee76745366657dbe775201f5bb3c11d60b9912e2dfd1  biosr-CCPs-unet-w2-b16-robust.pt
+e2782e3b7a4cade552b216f719b2a9ab0f672406ee193175d49756fa82024075  biosr-CCPs-unet-w2-b16.pt
+157ee7b44d15ddefac095d7da5657fa02bc2d0f64c8efcd214add29b3c3840aa  biosr-ER-unet-w2-b16-robust.pt
+0f7b9f3cd4e78946734989dee9a734f8af6185d67b152a87a7ab6b069c535b89  biosr-ER-unet-w2-b16.pt
+74e698931bc70f01be06d12ea0f0316f29f6537086a898d37702de753f50b7be  biosr-F-actin-unet-w2-b16-robust.pt
+6dcb4cb4ab189b3687692bb9fc7e74d1afcf8b596e90bf480ffd2900401f0b45  biosr-F-actin-unet-w2-b16.pt
+6eb9f965b4d1c290cb16def15c4fd57eb679f479b5000ea280a8fd49fb42d7d6  biosr-Microtubules-unet-w2-b16-robust.pt
+5390a46a083717b1741f80156bdd885f2a422a47dc6a5ba65e2e3aa7f7b6683d  biosr-Microtubules-unet-w2-b16.pt
