@@ -266,7 +266,7 @@ def processor_from_state(state, acqs, physics):
     rebuilt from the saved values on the first usable acquisition, so blank or NaN acquisitions do no harm."""
     _check_state(state, physics)
     frames = physics["angles"] * physics["phases"]
-    if not isinstance(acqs, np.ndarray):
+    if not hasattr(acqs, "ndim"):                  # nested lists. Arrays, h5py and zarr data are indexed lazily
         acqs = np.asarray(acqs)
     if acqs.ndim == 4:
         check_frame_shape(acqs.shape[1:], frames)                     # the real reason before "no usable acquisition"

@@ -504,3 +504,29 @@ def test_processor_from_state_takes_a_series_as_lists():
     phys = dict(pixel_size_um=P.RAW_PX_UM, na=P.TRAIN_NA, n=P.TRAIN_N, wavelength_um=P.TRAIN_LAM_UM, angles=3, phases=3)
     _, state, _ = P.calibrate_series(raw, phys)
     P.processor_from_state(state, np.stack([np.zeros_like(raw), raw]).tolist(), phys)
+
+
+# seventh review (2026-11-29 10:59)
+
+def test_no_written_file_may_be_the_weights_or_the_input(tmp_path, capsys):
+    import os
+    w, f = _weights(tmp_path), _series(tmp_path)
+    wsize, fsize = os.path.getsize(w), os.path.getsize(f)
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "a"), "--tta", "1", "--device", "cpu",
+                     "--reuse-calibration", "--save-calibration", w]) == 2
+    assert os.path.getsize(w) == wsize and "would overwrite or delete the weights file" in capsys.readouterr().err
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "b"), "--tta", "1", "--device", "cpu",
+                     "--error-file", f]) == 2
+    assert os.path.getsize(f) == fsize
+    with pytest.raises(SystemExit):                                   # a usage error with --error-file on the input
+        cli.main(["recon", f, "-w", w, "--tta", "9", "--error-file", f])
+    assert os.path.getsize(f) == fsize
+
+
+def test_a_prefix_in_a_folder_that_cannot_exist_is_reported_as_such(tmp_path, capsys):
+    w, f = _weights(tmp_path), _series(tmp_path)
+    notes = tmp_path / "notes.txt"
+    notes.write_text("x")
+    assert cli.main(["recon", f, "-w", w, "-o", str(notes / "out"), "--tta", "1", "--device", "cpu"]) == 2
+    err = capsys.readouterr().err
+    assert "cannot write results with the output prefix" in err and "earlier result" not in err

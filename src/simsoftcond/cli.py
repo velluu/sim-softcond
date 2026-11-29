@@ -80,15 +80,21 @@ def cmd_recon(a):
     final.update(calibration=f"{out}_calibration.json", warnings=f"{out}_warnings.txt")
     stale = [f"{out}_{k}.tif" for k in IMAGE_RESULTS] + [final["calibration"], final["warnings"]]
     part = {k: v[:-4] + ".partial" + v[-4:] if v.endswith(".tif") else v + ".partial" for k, v in final.items()}
-    # nothing this run writes or deletes may be a file it reads (same file by inode, so case-insensitive file
-    # systems, symlinks and hard links count too)
-    touched = stale + list(part.values())
-    for name, path in (("input", a.input), ("--load-calibration", a.load_calibration),
-                       ("--save-calibration", a.save_calibration)):
-        for w in touched + ([a.save_calibration] if a.save_calibration and name != "--save-calibration" else []):
+    # nothing this run writes or deletes may be a file it reads (same file by inode where the file system has one,
+    # so case-insensitive file systems, symlinks and hard links count too)
+    reads = [("input", a.input), ("weights", _resolve_weights(a.weights)), ("--load-calibration", a.load_calibration)]
+    writes = stale + list(part.values()) + [p for p in (a.save_calibration, a.error_file) if p]
+    for name, path in reads:
+        for w in writes:
+            if path and _same_file(path, w):
+                raise UserError(f"{w} would overwrite or delete the {name} file {path}: choose another -o, "
+                                "--save-calibration or --error-file")
+    # and the files the user asked for must not be among the results this run replaces or deletes
+    for name, path in (("--save-calibration", a.save_calibration), ("--error-file", a.error_file)):
+        for w in stale + list(part.values()):
             if path and _same_file(path, w):
                 raise UserError(f"{w} would overwrite or delete the {name} file {path}: choose another -o "
-                                "or --save-calibration")
+                                f"or {name}")
     override = dict(pixel_size_um=a.pixel_size, wavelength_um=a.wavelength, na=a.na)
     if a.pixel_size and abs(a.pixel_size - phys["pixel_size_um"]) / phys["pixel_size_um"] > 0.05:
         print(f"WARNING: pixel size {a.pixel_size} um differs from the training data "
@@ -130,8 +136,10 @@ def cmd_recon(a):
         except FileNotFoundError:
             pass                                   # not there, or removed by someone else meanwhile
         except OSError as e:
-            raise UserError(f"cannot remove the earlier result {path} ({e.strerror}): close it or choose "
-                            "another -o") from e
+            if os.path.lexists(path):
+                raise UserError(f"cannot remove the earlier result {path} ({e.strerror}): close it or choose "
+                                "another -o") from e
+            raise UserError(f"cannot write results with the output prefix {out!r} ({e.strerror})") from e
     files = {k: open_tiff_series(part[k], n_acq, (2 * h, 2 * w), px / 2) for k in keys}
     calibs, shared, warns, times, skipped, first_skip, done = [None] * n_acq, None, [], [], [], None, 0
     t0 = time.time()
@@ -232,7 +240,9 @@ def _same_file(a, b):
     else the same normalised absolute path."""
     try:
         if os.path.exists(a) and os.path.exists(b):
-            return os.path.samefile(a, b)
+            sa, sb = os.stat(a), os.stat(b)
+            if sa.st_ino and sb.st_ino:            # some network and FUSE file systems report no inode (0)
+                return os.path.samestat(sa, sb)
     except OSError:
         pass
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
@@ -441,6 +451,10 @@ def main(argv=None):
 
 
 def _write_error_file(path, msg):
+    """Write the error for FIJI. An existing file is replaced only if it looks like an earlier error file (a .txt
+    under 64 KB), so a mistyped path can never overwrite data."""
+    if path and os.path.exists(path) and not (path.lower().endswith(".txt") and os.path.getsize(path) < 65536):
+        return
     if path:
         try:
             with open(path, "w") as fh:
