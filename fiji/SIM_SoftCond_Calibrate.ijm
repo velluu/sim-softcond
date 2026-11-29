@@ -60,7 +60,7 @@ if (nref < 2) print("SIM_SoftCond_Calibrate: WARNING one field only. On BioTISR 
 // FIJI exec() returns stdout only, so every call also writes its error message to a file of its own
 infoerr = getDirectory("temp") + "simsoftcond_info_error_" + getTime() + ".txt";
 info = exec(exe, "info", weights, "--error-file", infoerr);
-if (File.exists(infoerr)) { info = info + File.openAsString(infoerr); dummy = File.delete(infoerr); }
+if (File.exists(infoerr)) { info = info + notIn(File.openAsString(infoerr), info); dummy = File.delete(infoerr); }
 if (indexOf(info, "Cannot run program") >= 0)
     exit("FIJI cannot find the sim-softcond program (" + exe + "). Give its full path in the first field of the dialog.\nWindows: run  where.exe sim-softcond  in the terminal where you installed it.\nmacOS and Linux: run  which sim-softcond");
 px = jsonNumber(info, "pixel_size_um"); if (pixel_um > 0) px = pixel_um;
@@ -74,16 +74,26 @@ before = "";
 if (File.exists(output)) before = File.dateLastModified(output);
 msg = exec(exe, "calibrate", pairs, "-w", weights, "-o", output, "--steps", "" + steps, "--error-file", errfile,
            "--pixel-size", d2s(px, 7), "--na", d2s(use_na, 4), "--wavelength", d2s(use_wl, 6));
-print(msg);
-// success only if no error was written and the weights file is new (the tool renames it into place after checking it)
+// success only if no error was written and the weights file is new (the tool renames it into place after checking it).
+// With --error-file the error also comes on stdout (the one stream exec() reads), so it is shown once
 if (File.exists(errfile)) {
-    msg = msg + File.openAsString(errfile);
+    err = String.trim(File.openAsString(errfile));
     dummy = File.delete(errfile);
-    exit("sim-softcond calibrate failed. Its message:\n" + msg);
+    out = notIn(msg, err); if (out != "") print(out);
+    exit("sim-softcond calibrate failed. Its message:\n" + err);
 }
 if (!File.exists(output) || File.dateLastModified(output) == before)
     exit("sim-softcond calibrate did not write " + output + ". Its message:\n" + msg);
+print(msg);
 print("SIM_SoftCond_Calibrate: done, new weights " + output + ". Use them in SIM_SoftCond (Weights file).");
+
+// the lines of text that are not lines of other
+function notIn(text, other) {
+    lines = split(text, "\n"); out = "";
+    for (i = 0; i < lines.length; i++)
+        if (indexOf("\n" + other + "\n", "\n" + lines[i] + "\n") < 0) out = out + lines[i] + "\n";
+    return out;
+}
 
 function jsonNumber(text, key) {
     i = indexOf(text, "\"" + key + "\"");

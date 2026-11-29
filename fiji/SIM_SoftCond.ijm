@@ -42,7 +42,7 @@ if (nSlices % 9 != 0) exit("The stack has " + nSlices + " frames, not a multiple
 // FIJI exec() returns stdout only, so every call also writes its error message to a file of its own
 infoerr = getDirectory("temp") + "simsoftcond_info_error_" + getTime() + ".txt";
 info = exec(exe, "info", weights, "--error-file", infoerr);
-if (File.exists(infoerr)) { info = info + File.openAsString(infoerr); dummy = File.delete(infoerr); }
+if (File.exists(infoerr)) { info = info + notIn(File.openAsString(infoerr), info); dummy = File.delete(infoerr); }
 if (indexOf(info, "Cannot run program") >= 0)
     exit("FIJI cannot find the sim-softcond program (" + exe + "). Give its full path in the first field of the dialog.\nWindows: run  where.exe sim-softcond  in the terminal where you installed it.\nmacOS and Linux: run  which sim-softcond");
 w_px = jsonNumber(info, "pixel_size_um");
@@ -94,13 +94,17 @@ if (calmode == "load file") {
     msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
                "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl);
 }
-print(msg);
 dummy = File.delete(rawfile);                      // the temporary copy of the raw stack
-// the tool writes _sr.tif only when the whole run succeeded, and _error.txt when it failed
-if (File.exists(prefix + "_error.txt"))
-    exit("sim-softcond failed. Its message:\n" + msg + File.openAsString(prefix + "_error.txt"));
+// the tool writes _sr.tif only when the whole run succeeded, and _error.txt when it failed. With --error-file its
+// warnings and its error also come on stdout (the one stream exec() reads), so each is shown once below
+if (File.exists(prefix + "_error.txt")) {
+    err = String.trim(File.openAsString(prefix + "_error.txt"));
+    out = notIn(msg, err); if (out != "") print(out);
+    exit("sim-softcond failed. Its message:\n" + err);
+}
 if (!File.exists(prefix + "_sr.tif"))
     exit("sim-softcond did not produce an output. Its message:\n" + msg);
+out = noWarnings(msg); if (out != "") print(out);  // the warnings are printed from _warnings.txt below
 
 // warnings (low modulation, uneven pattern angles, carrier spread across angles, optics), one per line
 warn = "";
@@ -134,6 +138,21 @@ function imagePixelUm() {
     if (u == "nm" || u == "nanometer" || u == "nanometers") return pw / 1000;
     if (u == "mm") return pw * 1000;
     return 0;
+}
+
+// the lines of text that are not lines of other
+function notIn(text, other) {
+    lines = split(text, "\n"); out = "";
+    for (i = 0; i < lines.length; i++)
+        if (indexOf("\n" + other + "\n", "\n" + lines[i] + "\n") < 0) out = out + lines[i] + "\n";
+    return out;
+}
+
+// the lines of text that are not warnings
+function noWarnings(text) {
+    lines = split(text, "\n"); out = "";
+    for (i = 0; i < lines.length; i++) if (!startsWith(lines[i], "WARNING ")) out = out + lines[i] + "\n";
+    return out;
 }
 
 function jsonNumber(text, key) {
