@@ -164,6 +164,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: |
+          $ErrorActionPreference = "Continue"   # 2>&1 below would turn uv's progress lines on stderr into stopping errors
           $ro = "$HOME\RO Fiji"
           New-Item -ItemType Directory -Force "$ro\jars", "$ro\scripts" | Out-Null
           icacls "$ro\scripts" /deny "${env:USERNAME}:(OI)(CI)W" | Out-Null
