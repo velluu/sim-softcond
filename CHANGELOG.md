@@ -11,6 +11,7 @@ Installer fixes from the independent check of 0.5.0. The Python package is uncha
 - FIJI: each dialog remembers its own last values. Before, FIJI kept one remembered value per field name for all its scripts, so Calibrate could start from the weights last used in Reconstruct (or another plugin's "input" or "output" could appear in these dialogs).
 - Windows: the double-click uninstaller no longer prints "The batch file cannot be found" after deleting its folder, and if another program still holds the folder it says so and what to do. The record of FIJI folders is UTF-8, so FIJI folders with letters outside Windows-1252 are found again at uninstall.
 - README: what to do when macOS or Windows warns about the unsigned download (it was only in each download's README.txt).
+- Licence holder and package author: Karthik Nambiar Puthiyedathu Velluva (was "the sim-softcond authors").
 
 ## 0.5.0 (2026-11-29)
 

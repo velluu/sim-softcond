@@ -8,6 +8,7 @@ dynamic = ["version"]
 description = "Deep-learning 2D-SIM reconstruction conditioned on a noisy-calibrated Wiener image, with diagnostics"
 readme = "README.md"
 requires-python = ">=3.10"
+authors = [{ name = "Karthik Nambiar Puthiyedathu Velluva" }]
 license = "BSD-3-Clause"
 license-files = ["LICENSE", "src/simsoftcond/_vendor/napari_sim_processor/LICENSE"]
 dependencies = [
