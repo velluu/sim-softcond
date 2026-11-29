@@ -61,7 +61,15 @@ def _read_tiff(path):
             if len(dims) > 1 and any(ax == "C" and n != 9 for ax, n in dims):
                 raise ValueError(f"{path} has {dict(dims)['C']} channels (axes {s.axes}, shape {tuple(s.shape)}): "
                                  "save each colour as its own stack and reconstruct it with its own --wavelength")
-            a = s.asarray()
+            if len(tf.pages) > 1 and len(s.pages) < len(tf.pages):
+                raise ValueError(f"{path} has {len(tf.pages)} image pages that do not form one stack: truncated or "
+                                 "damaged")
+            try:
+                a = s.asarray()
+            except (OSError, ValueError, EOFError) as e:
+                if "imagecodecs" in str(e) or "requires" in str(e):
+                    raise
+                raise ValueError(f"{path} cannot be read completely ({e}): truncated or damaged") from None
             n_ij = int((tf.imagej_metadata or {}).get("images", 0) or 0)
             n_read = a.size // (a.shape[-1] * a.shape[-2]) if a.ndim >= 2 else 0
             if n_ij > n_read:
@@ -123,6 +131,9 @@ def split_acquisitions(a, frames=9, order="angle-major", angles=3, phases=3):
         if a.shape[0] % frames:
             raise ValueError(f"{a.shape[0]} frames is not a multiple of {frames}")
         a = a.reshape(-1, frames, *a.shape[1:])
+    elif a.ndim == 4 and a.shape[0] == frames and a.shape[1] != frames:
+        raise ValueError(f"shape {a.shape} looks like {frames} frames x {a.shape[1]} time points: save the stack time "
+                         f"point after time point ({a.shape[1]} x {frames} frames, numpy: a.transpose(1, 0, 2, 3))")
     elif a.ndim != 4 or a.shape[1] != frames:
         raise ValueError(f"cannot read shape {a.shape} as acquisitions of {frames} frames")
     if order == "phase-major":

@@ -449,3 +449,22 @@ def test_btf_and_ome_names(tmp_path):
         tifffile.imwrite(str(tmp_path / name), raw, bigtiff=name.endswith(".btf"))
         assert cli.main(["recon", str(tmp_path / name), "-w", w, "--tta", "1", "--device", "cpu", "--no-diagnostics"]) == 0
     assert os.path.exists(tmp_path / "cell_softcond_sr.tif") and os.path.exists(tmp_path / "cell2_softcond_sr.tif")
+
+
+def test_nine_frames_by_time_is_named(tmp_path):
+    from simsoftcond.io import split_acquisitions
+    a = np.zeros((9, 3, 64, 64), np.float32)
+    with pytest.raises(ValueError, match="9 frames x 3 time points"):
+        split_acquisitions(a)
+
+
+def test_a_compressed_tiff_cut_short_is_named_as_damaged(tmp_path):
+    pytest.importorskip("imagecodecs")
+    from simsoftcond.io import read_any
+    raw = np.asarray(simulate_sim(make_object(256, seed=1), seed=1)[0] * 1000, np.uint16)
+    f = str(tmp_path / "cut.tif")
+    tifffile.imwrite(f, raw, compression="lzw")
+    data = open(f, "rb").read()
+    open(f, "wb").write(data[:int(len(data) * 0.6)])
+    with pytest.raises(ValueError, match="truncated or damaged"):
+        read_any(f)

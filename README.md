@@ -187,7 +187,7 @@ From this folder, after the install:
 
 ```bash
 pip install pytest
-pytest tests        # 139 tests, the 8 GPU tests are skipped without CUDA
+pytest tests        # 141 tests, the 8 GPU tests are skipped without CUDA
 ```
 
 ## Licence
