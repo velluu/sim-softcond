@@ -83,7 +83,13 @@ Use at least 2 fields: on a second microscope (BioTISR) 2 fields gave +0.54 to +
 
 ## FIJI
 
-The installer adds Plugins > SIM SoftCond > Reconstruct and > Calibrate to my microscope to every FIJI it finds, with the program and the recommended weights filled in. For a FIJI installed later, or one in an unusual place, run `sim-softcond-add-to-fiji /path/to/Fiji.app` (Windows: `powershell -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\sim-softcond\bin\sim-softcond-add-to-fiji.ps1" -Fiji C:\path\to\Fiji.app`). Restart FIJI afterwards. An install folder whose name has letters outside ASCII shows in the dialog as %XX codes (M%C3%BCller for Müller), which the menu entry reads back whether FIJI's Java reads files as UTF-8 or as Windows-1252. On Linux, FIJI needs a UTF-8 locale (the desktop default) to open such a folder at all. A FIJI you cannot write into (one an administrator installed in C:\Program Files, /Applications or /opt) is skipped with a message; a FIJI in your own folders works. On macOS and Linux the install folder's path cannot contain " $ ` or \, on Windows [ or ].
+The installer adds Plugins > SIM SoftCond > Reconstruct and > Calibrate to my microscope to every FIJI it finds, with the program and the recommended weights filled in. For a FIJI installed later, or one in an unusual place, run (with the default install folder):
+
+- macOS: `bash ~/Library/Application\ Support/sim-softcond/bin/sim-softcond-add-to-fiji /path/to/Fiji.app`
+- Linux: `bash ~/.local/share/sim-softcond/bin/sim-softcond-add-to-fiji /path/to/Fiji.app`
+- Windows, in PowerShell: `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\sim-softcond\bin\sim-softcond-add-to-fiji.ps1" -Fiji C:\path\to\Fiji.app` (in Command Prompt, write `%LOCALAPPDATA%` instead of `$env:LOCALAPPDATA`)
+
+Restart FIJI afterwards. An install folder whose name has letters outside ASCII shows in the dialog as %XX codes (M%C3%BCller for Müller), which the menu entry reads back whether FIJI's Java reads files as UTF-8 or as Windows-1252. On Linux, FIJI needs a UTF-8 locale (the desktop default) to open such a folder at all. A FIJI you cannot write into (one an administrator installed in C:\Program Files, /Applications or /opt) is skipped with a message; a FIJI in your own folders works.
 
 With a pip install (below):
 
@@ -154,6 +160,14 @@ For a Python environment you manage yourself. The release page has the wheel and
    The Windows line holds for the open window only. To keep it: `setx SIMSOFTCOND_WEIGHTS "C:\path\to\weights"` and open a new window.
 
 If a GPU run stops with a cuDNN or CUDA error, the PyTorch build does not match the GPU driver. Reinstall PyTorch with the build pytorch.org lists for your driver.
+
+## Known limits of the installers
+
+- Install folder names: on macOS and Linux a path containing " $ ` or \ is refused, on Windows one containing [ or ]. Avoid ! as well: the commands the installer prints then fail when pasted into bash or zsh. A comma makes the uv download step print a harmless "sed" message.
+- Linux: FIJI needs a UTF-8 locale (the desktop default) to use an install folder with letters outside ASCII.
+- The downloads are not signed (macOS: Open Anyway in System Settings > Privacy & Security; Windows: More info > Run anyway). Intel Macs are not supported: PyTorch 2.4 and newer is not built for them.
+- Uninstalling leaves matplotlib's font cache and settings folders (shared with other programs) and, with --prefix, a parent folder the installer created.
+- Tested on every change: Linux, macOS (Apple Silicon) and Windows Server with CPU PyTorch (GitHub Actions), and the FIJI menu entries in a real FIJI on Linux. Not yet tested: a Windows 10 or 11 desktop, the double-click on a Mac with Gatekeeper, a GPU on macOS or Windows.
 
 ## Tests
 

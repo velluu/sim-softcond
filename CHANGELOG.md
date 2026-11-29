@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.4 (2026-11-29)
+
+Documentation fixes from the independent check of 0.5.3. The installers' code and the Python package are unchanged apart from the version.
+
+- The Windows README in the download names matplotlib's font cache (%USERPROFILE%\.matplotlib), which the uninstaller leaves; the Linux one also names ~/.config/matplotlib. 0.5.3's notes said all the READMEs named it.
+- docs/guide.md gives the command to add the FIJI menu later per system, each working as typed: the full path on macOS and Linux (the short name needs the shell-profile line), and on Windows the PowerShell form with $env:LOCALAPPDATA (0.5.3 gave %LOCALAPPDATA%, which only Command Prompt expands).
+- docs/guide.md has a "Known limits of the installers" section: refused folder-name characters, the Linux UTF-8 locale for FIJI, unsigned downloads, Intel Macs, what uninstalling leaves, and what is and is not tested.
+
 ## 0.5.3 (2026-11-29)
 
 Installer fixes from the independent check of 0.5.2. The Python package is unchanged apart from its version.
@@ -7,7 +15,7 @@ Installer fixes from the independent check of 0.5.2. The Python package is uncha
 - Windows: the message for a FIJI you cannot write into now gives a command that runs as written (`powershell -ExecutionPolicy Bypass -File ...`). 0.5.2 named the .ps1 alone, which Windows' default settings do not run.
 - macOS and Linux: a } in the install folder's path (for example "Lab {2026}") no longer breaks short weights names such as `-w CCPs-b16-robust` in the `sim-softcond` command. The same message on these systems names the full path of `sim-softcond-add-to-fiji`.
 - Windows: an install folder or unpacked download whose path contains [ or ] is refused with a message (PowerShell reads them as wildcards), before anything is created.
-- The READMEs in the downloads name matplotlib's font cache, the one thing outside the install folder that is not removed (it is shared with other programs).
+- The macOS and Linux READMEs in the downloads name matplotlib's font cache, which the uninstaller leaves (it is shared with other programs). Windows followed in 0.5.4.
 - CI: every condition of the read-only FIJI test stops the run when it fails (0.5.2's form could not fail), the Linux install folder has { } in its name, and the Windows refusal of [ ] is tested.
 
 ## 0.5.2 (2026-11-29)

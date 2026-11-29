@@ -42,8 +42,9 @@ Install
   3. Restart FIJI. The tool is in Plugins > SIM SoftCond.
 
 It installs into ~/.local/share/sim-softcond and changes nothing else, except the FIJI menu folder,
-if you agree one line in your shell profile, and matplotlib's font cache (~/.cache/matplotlib, shared
-with other programs, left in place by the uninstaller). Options: bash install.sh --help
+if you agree one line in your shell profile, and matplotlib's font cache and settings folders
+(~/.cache/matplotlib, ~/.config/matplotlib, shared with other programs, left in place by the
+uninstaller). Options: bash install.sh --help
 Remove it with:  bash ~/.local/share/sim-softcond/uninstall.sh
 EOF
     ;;
@@ -57,7 +58,9 @@ Install
      internet and takes a few minutes.
   3. Restart FIJI. The tool is in Plugins > SIM SoftCond.
 
-It installs into %LOCALAPPDATA%\sim-softcond and adds that folder's bin to your user PATH.
+It installs into %LOCALAPPDATA%\sim-softcond and adds that folder's bin to your user PATH. Outside that
+folder it also changes the FIJI menu folder and matplotlib's font cache (%USERPROFILE%\.matplotlib,
+shared with other programs, left in place by the uninstaller).
 Remove it with "Uninstall sim-softcond.bat" in that folder.
 EOF
     ;;
