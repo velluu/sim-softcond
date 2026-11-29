@@ -84,7 +84,7 @@ If a GPU run stops with a cuDNN or CUDA error, the PyTorch build does not match 
 ### Input files
 
 - One raw stack per file: TIFF (`.tif`, `.tiff`, `.btf`, OME-TIFF, ImageJ hyperstacks, compressed TIFF), MRC or `.npy`, any integer or float pixel type. A file that holds several image series (several positions, or a preview image) or several colours is refused with what it holds: save each position and colour as its own stack and give each colour its own `--wavelength`.
-- Saturated or hot pixels are warned when more than 0.01 % of the pixels sit at the maximum. They take over the intensity scaling the network was trained with: from about 0.1 % hot pixels the reconstruction fails (0.5 % saturated pixels in bright structure still gave a correlation of 0.98 with the clean result). Lower the exposure, or correct hot pixels first.
+- Saturated or hot pixels are warned when more than 0.01 % of the pixels sit at the maximum. They take over the intensity scaling the network was trained with: from about 0.1 % hot pixels the reconstruction fails (saturated pixels in bright structure: 0.5 % still gave a correlation of 0.98 with the clean result, 1 % gave 0.87 and a wrong calibration). Lower the exposure, or correct hot pixels first.
 
 ### Crops
 
@@ -187,7 +187,7 @@ From this folder, after the install:
 
 ```bash
 pip install pytest
-pytest tests        # 144 tests, the 8 GPU tests are skipped without CUDA
+pytest tests        # 146 tests, the 8 GPU tests are skipped without CUDA
 ```
 
 ## Licence

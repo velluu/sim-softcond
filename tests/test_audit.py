@@ -511,3 +511,29 @@ def test_a_folder_named_requires_gives_no_codec_hint(tmp_path):
     with pytest.raises(ValueError, match="2 image series") as e:
         read_any(f)
     assert "pip install imagecodecs" not in str(e.value)
+
+
+def test_read_any_takes_a_pathlib_path_on_every_refusal(tmp_path):
+    from simsoftcond.io import read_any
+    rgb = tmp_path / "requires" / "rgb.tif"                   # a Path, in a folder whose name once confused the hint
+    rgb.parent.mkdir()
+    tifffile.imwrite(rgb, np.zeros((9, 64, 64, 3), np.uint8), photometric="rgb")
+    two = tmp_path / "two.tif"
+    tifffile.imwrite(two, np.zeros((9, 64, 64), np.uint16))
+    tifffile.imwrite(two, np.zeros((9, 64, 64), np.uint16), append=True)
+    cut = tmp_path / "cut.tif"
+    raw = np.asarray(simulate_sim(make_object(256, seed=1), seed=1)[0], np.uint16)
+    tifffile.imwrite(cut, np.concatenate([raw, raw, raw]), imagej=True)
+    cut.write_bytes(cut.read_bytes()[:cut.stat().st_size // 3])
+    for f, msg in ((rgb, "RGB image"), (two, "2 image series"), (cut, "truncated or damaged")):
+        with pytest.raises(ValueError, match=msg):
+            read_any(f)
+    good = tmp_path / "good.tif"
+    tifffile.imwrite(good, raw)
+    assert read_any(good).shape == (9, 128, 128)
+
+
+def test_a_trailing_singleton_axis_is_dropped():
+    from simsoftcond.io import split_acquisitions
+    raw = np.asarray(simulate_sim(make_object(128, seed=1), seed=1)[0], np.float32)
+    assert split_acquisitions(raw[..., None]).shape == (1, 9, 64, 64)

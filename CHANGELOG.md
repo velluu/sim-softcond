@@ -4,11 +4,12 @@
 
 Fixes from the independent check of 0.4.3.
 
-- An RGB TIFF or array is refused as RGB (0.4.3 called a 9-frame RGB file 9 frames x 512 time points).
+- An RGB TIFF or array is refused as RGB (0.4.3 called a 9-frame RGB file 9 frames x 512 time points), with how to save SIM frames that carry an RGB tag as grey frames.
 - A damaged TIFF gives the one-line error only: tifffile's own log lines no longer come first, and its logger is left as the caller set it.
+- A `(9, H, W, 1)` array is read as 9 frames (it was named 9 frames x H time points).
 - A folder or file name containing "requires" or "imagecodecs" no longer turns every TIFF error into "needs the imagecodecs package".
 - A weak pattern under a reused calibration is described as dim or bleached too (on a BioTISR time-lapse the lowest signal level gave 0.41 at t01, 0.26 at t10 and 0.13 at t20).
-- README and the 0.4.3 notes corrected: the departure map works at about 300 nm and coarser (6 % of a 250 nm grating, under 1 % at 188 nm, was "about 200 nm"), the 0.1 % limit is for hot pixels (0.5 % saturated pixels in bright structure still correlated 0.98 with the clean result), the measured pattern-strength ratios cover the whole time-lapse, the memory saving is for the input array.
+- README and the 0.4.3 notes corrected: the departure map keeps 21 % of a 333 nm grating, 6 % at 250 nm and under 1 % at the 188 nm diffraction limit (was "about 200 nm and coarser"), the 0.1 % limit is for hot pixels (saturated pixels in bright structure: 0.5 % still correlated 0.98 with the clean result, 1 % 0.87 with a wrong calibration), the measured pattern-strength ratios cover the whole time-lapse, the memory saving is for the input array.
 
 ## 0.4.3 (2026-11-29)
 
@@ -34,7 +35,7 @@ Behaviour:
 - Python API: `calibrate_series` and `processor_from_state` take a partial optics record and check it like the command line, `reconstruct` refuses a `tta` outside 1 to 8 and always returns its input as an array, `import simsoftcond` no longer imports torch.
 - `--calibrate-on` with `--load-calibration` is refused, `_ref.TIF` in any case is found (command line and FIJI).
 - FIJI macros: a clear message when FIJI cannot find `sim-softcond` (it blamed the weights), results named after the image, the temporary copy of the raw stack deleted, no `raw.tif` of the user's overwritten.
-- README: Windows and macOS commands, the PyTorch check, input files, the departure and TTA-spread maps described by what they measure (neither marks errors better than the image's brightness, the departure map works at about 300 nm and coarser).
+- README: Windows and macOS commands, the PyTorch check, input files, the departure and TTA-spread maps described by what they measure (neither marks errors better than the image's brightness, the departure map keeps 21 % of a 333 nm grating, 6 % at 250 nm and under 1 % at 188 nm).
 - Tests: 141 (38 new), a known-output test with a shipped network, the GPU path of a reused calibration.
 
 ## 0.4.2 (2026-11-29)

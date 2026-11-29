@@ -25,6 +25,7 @@ def _quiet_tifffile():
 def _needs_codec(e, path):
     """True when tifffile says a codec package is missing. The file's path is left out of the message first: a folder
     named "requires" must not turn every TIFF error into an imagecodecs hint."""
+    path = os.fspath(path)
     m = str(e).replace(os.path.abspath(path), "").replace(path, "")
     return "imagecodecs" in m or "requires" in m
 
@@ -32,7 +33,8 @@ def _needs_codec(e, path):
 def read_any(path):
     """TIFF (.tif/.tiff/.btf), MRC (.mrc, needs mrcfile) or NumPy (.npy) -> array in the file's own number type
     (integers or floats, float16 as float32): one acquisition at a time is converted to float32 later, so the input
-    array of a long time-lapse takes about its file size in memory, not 2.5 times it."""
+    array of a long time-lapse takes about its file size in memory, not 2.5 times it. path: a str or pathlib.Path."""
+    path = os.fspath(path)
     ext = os.path.splitext(path)[1].lower()
     if os.path.isdir(path):
         raise ValueError(f"{path} is a folder: give one raw stack file (.tif, .tiff, .mrc or .npy)")
@@ -79,7 +81,8 @@ def _read_tiff(path):
             # 3 or 4 samples per pixel: RGB(A). 9 samples are frames saved on the last axis, named in split_acquisitions
             if "S" in s.axes and s.shape[s.axes.index("S")] in (3, 4):
                 raise ValueError(f"{path} is an RGB image (axes {s.axes}, shape {tuple(s.shape)}): give the camera's "
-                                 "raw frames, one grey value per pixel")
+                                 "raw frames, one grey value per pixel. If these are SIM frames saved with an RGB tag, "
+                                 "save them again as 9 grey frames (tifffile: photometric='minisblack')")
             dims = [(ax, n) for ax, n in zip(s.axes[:-2], s.shape[:-2]) if n > 1]
             # colours stored as channels next to the frames (9 "channels" are the frames themselves, kept)
             if len(dims) > 1 and any(ax == "C" and n != 9 for ax, n in dims):
@@ -145,6 +148,8 @@ def split_acquisitions(a, frames=9, order="angle-major", angles=3, phases=3):
     which is reordered to angle-major."""
     a = np.asarray(a)
     a = a.reshape([n for i, n in enumerate(a.shape) if n != 1 or i >= a.ndim - 2])   # (9, 1, H, W) -> (9, H, W)
+    if a.ndim >= 3 and a.shape[-1] == 1:                                             # (9, H, W, 1) -> (9, H, W)
+        a = a[..., 0]
     if a.ndim >= 3 and a.shape[-1] in (3, 4) and min(a.shape[-3:-1]) >= 16:
         raise ValueError(f"shape {a.shape} looks like an RGB image ({a.shape[-1]} colour values per pixel on the last "
                          "axis): give the camera's raw frames, one grey value per pixel")
