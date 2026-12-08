@@ -464,3 +464,34 @@ def test_the_period_hint_reaches_the_command_line_report(tmp_path):
     assert rep["physics"]["pattern_period_um"] == 0.3125
     per = [a["pattern_period_nm"] for a in rep["acquisitions"][0]["angles"]]
     assert max(abs(p - 312.5) / 312.5 for p in per) < 0.03, per
+
+
+# 0.6.0: Adapt keeps one field out to test the result when there are 3 or more (Fable audit 2026-12-08)
+
+def test_adapt_holds_out_a_field_and_reports_it(tmp_path, capsys):
+    w = _weights(tmp_path)
+    d = _pairs(tmp_path, w)
+    obj = make_object(128, seed=5)
+    raw, _ = simulate_sim(obj, seed=5)
+    tifffile.imwrite(os.path.join(d, "f5_raw.tif"), raw)
+    tifffile.imwrite(os.path.join(d, "f5_ref.tif"), obj.astype(np.float32))
+    out = str(tmp_path / "m.pt")
+    assert cli.main(["calibrate", d, "-w", w, "-o", out, "--steps", "2", "--device", "cpu"]) == 0
+    text = capsys.readouterr().out
+    assert "field f5 is held out" in text and "held-out field f5: PSNR against its reference" in text
+    from simsoftcond.model import load_weights
+    _, meta = load_weights(out)
+    assert meta["calibration"]["heldout_field"] == "f5" and meta["calibration"]["n_fields"] == 2
+    assert cli.main(["calibrate", d, "-w", w, "-o", str(tmp_path / "all.pt"), "--steps", "2", "--device", "cpu",
+                     "--use-all-fields"]) == 0
+    assert "is held out to test" not in capsys.readouterr().out
+
+
+def test_a_repeated_calibration_warning_is_listed_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(P, "calibration_warnings", lambda rep: ["pattern angles 1, 2, 3 deg are not evenly spaced"])
+    w, f = _weights(tmp_path), _raw(tmp_path, n=3, size=128)
+    o = str(tmp_path / "o")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--pixel-size", "0.0626"]) == 0
+    lines = open(o + "_warnings.txt").read().splitlines()
+    assert sum("pattern angles 1, 2, 3" in x for x in lines) == 1
+    assert any("the same warning ('pattern angles 1," in x and "acquisitions 2, 3" in x for x in lines), lines

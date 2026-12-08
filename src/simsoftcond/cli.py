@@ -257,6 +257,7 @@ def cmd_recon(a):
             raise UserError(f"cannot write results with the output prefix {out!r} ({e.strerror})") from e
     files = {k: open_tiff_series(part[k], n_acq, (2 * h, 2 * w), px / 2) for k in keys}
     calibs, shared, times, skipped, first_skip, done = [None] * n_acq, None, [], [], None, 0
+    repeats = {}                                   # kind of calibration warning -> acquisitions that had it
     strength = [None] * n_acq                      # reused calibration: each acquisition's pattern / the calibration's
     if proc is not None and not getattr(proc, "_softcond_strength_ref", None):
         warn(f"calibration ({cal_mode}) was saved before sim-softcond 0.4.3 and has no pattern strength: acquisitions "
@@ -318,9 +319,22 @@ def cmd_recon(a):
                     f"{r_['modulation']:.2f}" for r_ in r["calibration"].get("angles", []) if r_.get("pattern_period_nm")))
             if proc is None or done == 1:          # a reused calibration's own warnings are given once
                 for wn in r["calibration"]["warnings"]:
-                    warn(f"acquisition {i + 1}: {wn}" if proc is None else f"calibration ({cal_mode}): {wn}")
+                    if proc is not None:
+                        warn(f"calibration ({cal_mode}): {wn}")
+                        continue
+                    # a time-lapse repeats the same kind of warning: give it in full once, then list the acquisitions
+                    kind = " ".join(wn.split()[:3])
+                    if kind in repeats:
+                        repeats[kind].append(i + 1)
+                    else:
+                        repeats[kind] = [i + 1]
+                        warn(f"acquisition {i + 1}: {wn}")
             for wn in r["calibration"].get("acquisition_warnings", []):   # each acquisition checked for its pattern
                 warn(f"acquisition {i + 1}: {wn}")
+        for kind, where in repeats.items():
+            if len(where) > 1:
+                warn(f"the same warning ('{kind} ...') for acquisitions {', '.join(map(str, where[1:]))}: each one's "
+                     "values are in _calibration.json")
         if done == 0:
             raise UserError(f"every acquisition was skipped, the first because: {first_skip}")
         steady = times[1:] if len(times) > 1 else times
@@ -412,7 +426,7 @@ def cmd_calibrate(a):
     or more <field>_raw*.tif (raw stacks of the same field at working signal, 9 frames or T x 9)."""
     import glob
     from .adapt import (REGISTRATION_MAX_SHIFT, REGISTRATION_MIN_CORR, calibrated_meta, finetune, fit_loss,
-                        prepare_pair, reference_registration, save_weights, shift_image)
+                        heldout_psnr, prepare_pair, reference_registration, save_weights, shift_image)
     from .io import read_any, split_acquisitions
     from .model import load_weights
     from .physics import merge_physics
@@ -438,7 +452,7 @@ def cmd_calibrate(a):
     refs = sorted(f for f in glob.glob(os.path.join(pd, "*")) if ref_name.search(f) and os.path.isfile(f))
     if not refs:
         raise UserError(f"no <field>_ref.tif in {a.pairs}")
-    pairs, fields = [], 0
+    pairs, fields, pair_field = [], 0, []
     for rp in refs:
         field = ref_name.sub("", os.path.basename(rp))
         raws = sorted(f for f in glob.glob(os.path.join(pd, f"{glob.escape(field)}_raw*"))
@@ -478,6 +492,7 @@ def cmd_calibrate(a):
             for t, st in enumerate(acqs_f):
                 x, y, rep = prepare_pair(st, ref, meta, physics=override, with_report=True)
                 pairs.append((x, y))
+                pair_field.append(field)
                 for wn in rep["warnings"]:          # stdout: the FIJI macro shows calibrate's stdout
                     print(f"WARNING {os.path.basename(f)} acquisition {t + 1}: {wn}")
     if not pairs:
@@ -486,13 +501,31 @@ def cmd_calibrate(a):
     if fields < 2:
         print("WARNING one field only: on BioTISR a single field lost 0.98 dB in one of three tries, use 2 to 10")
     t0 = time.time()
+    # with 3 or more fields one is held out and checked before and after (N2V's FIJI trainer keeps a validation image):
+    # the training fit alone is not a test. --use-all-fields trains on every field without that check
+    held, test = None, []
+    if fields >= 3 and not a.use_all_fields:
+        held = pair_field[-1]
+        test = [p for p, fl in zip(pairs, pair_field) if fl == held]
+        pairs = [p for p, fl in zip(pairs, pair_field) if fl != held]
+        print(f"field {held} is held out to test the result (--use-all-fields trains on it too)")
+    psnr0 = heldout_psnr(model, test, device=dev) if test else None
     fit0 = fit_loss(model, pairs, device=dev)
     net, hist, _ = finetune(model, pairs, steps=a.steps, lr=a.lr, device=dev, seed=a.seed,
                             log=(lambda s: print(s)) if a.verbose else None)
     fit1 = fit_loss(net, pairs, device=dev)
+    if test:
+        psnr1 = heldout_psnr(net, test, device=dev)
+        print(f"held-out field {held}: PSNR against its reference {psnr0:.2f} dB with {meta['name']}, {psnr1:.2f} dB after "
+              f"fine-tuning ({psnr1 - psnr0:+.2f} dB)")
+        if psnr1 < psnr0:
+            print(f"WARNING the fine-tuned model is worse on the held-out field {held}: keep the original model, or "
+                  "use more fields or fewer steps")
     name = a.name or f"{meta['name']}-cal-{os.path.basename(os.path.normpath(a.pairs))}"
-    m2 = calibrated_meta(meta, net, name, fields, len(pairs), physics=override, steps=a.steps, lr=a.lr, seed=a.seed,
-                         loss_first=hist[0][1], loss_last=hist[-1][1], fit_loss_before=fit0, fit_loss_after=fit1)
+    m2 = calibrated_meta(meta, net, name, fields - (1 if held else 0), len(pairs), physics=override, steps=a.steps,
+                         lr=a.lr, seed=a.seed, loss_first=hist[0][1], loss_last=hist[-1][1], fit_loss_before=fit0,
+                         fit_loss_after=fit1, heldout_field=held,
+                         heldout_psnr_before=psnr0, heldout_psnr_after=psnr1 if test else None)
     try:
         save_weights(tmp, net, m2)
         load_weights(tmp)                      # verifies the saved file and its tensor hash
@@ -506,8 +539,10 @@ def cmd_calibrate(a):
         # stdout, not stderr: the FIJI macro shows calibrate's stdout (exec returns stdout only)
         print(f"WARNING the new weights fit your fields no better than {meta['name']}: use more steps or more "
               "fields, or keep the original weights")
-    print("This is the fit to the fields in your pairs folder, not a test. Check the new weights on a field that is "
-          "not in the folder: reconstruct it with the old and the new weights and compare both with its reference.")
+    if not test:
+        print("This is the fit to the fields in your pairs folder, not a test. With 3 or more fields one is held out and "
+              "tested automatically. Otherwise check the new weights on a field that is not in the folder: reconstruct it "
+              "with the old and the new weights and compare both with its reference.")
 
 
 def cmd_info(a):
@@ -651,6 +686,9 @@ def _main(argv):
     c.add_argument("--weights", "-w", required=True)
     c.add_argument("-o", "--output", required=True, help="new weights file (.pt)")
     c.add_argument("--steps", type=int, default=1000)
+    c.add_argument("--use-all-fields", action="store_true",
+                   help="train on every field (by default, with 3 or more fields, the last one is held out and the "
+                        "result is tested on it)")
     c.add_argument("--no-register", action="store_true",
                    help="do not shift a reference that sits more than half an output pixel off its raw frames (it is "
                         "still checked for a flip and for being another field)")

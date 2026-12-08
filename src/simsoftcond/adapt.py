@@ -200,6 +200,20 @@ def fit_loss(model, pairs, device="cpu", size=256):
     return total / len(pairs)
 
 
+def heldout_psnr(model, pairs, device="cpu"):
+    """Mean PSNR (dB, data range 1) of the model's full-frame prediction against the reference over pairs that were
+    not trained on: the check that the fit is not a test (as N2V's FIJI trainer keeps a validation image)."""
+    from .infer import forward_full
+    m = copy.deepcopy(model).to(device).float().eval()
+    vals = []
+    with torch.no_grad():
+        for x, y in pairs:
+            pred = forward_full(m, torch.from_numpy(x)[None].to(device)).float().cpu().numpy()[0, 0]
+            mse = float(np.mean((np.clip(pred, 0, 1) - y[0]) ** 2))
+            vals.append(10 * math.log10(1.0 / max(mse, 1e-12)))
+    return float(np.mean(vals))
+
+
 def calibrated_meta(meta, model, name, n_fields, n_stacks, physics=None, **settings):
     """Metadata for the calibrated weights: the base model's, plus the calibration record and a new hash."""
     out = {k: copy.deepcopy(v) for k, v in meta.items() if k != "state_dict"}
