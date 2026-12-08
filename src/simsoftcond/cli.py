@@ -165,6 +165,11 @@ def cmd_recon(a):
         except ValueError as e:
             warn(f"the input file's pixel size ({file_px:.5g} um) is not usable, so {phys['pixel_size_um']} um from "
                  f"the weights file is used: {e}. Give --pixel-size")
+    deferred = []                                  # warnings printed only when the run succeeds (an error stays one line)
+    if not override["pixel_size_um"]:
+        deferred.append(f"the input has no pixel size and --pixel-size was not given: {phys['pixel_size_um']} um, the "
+                        "training value, is assumed, so the scale of the result is a guess. Give --pixel-size")
+        warns.append(deferred[-1])
     px_in = override["pixel_size_um"]
     px_train = phys["pixel_size_um"]
     resample_to = None                             # (H2, W2): the frames at the training sampling for the network
@@ -281,6 +286,10 @@ def cmd_recon(a):
                 if done == 1:
                     shared = {k: v for k, v in r["calibration"].items()
                               if k not in ("pattern_strength_ratio", "acquisition_warnings")}
+            if done == 1:                          # the parameter fit, as fairSIM and SIMcheck show it
+                print("pattern (acquisition %d): " % (i + 1) + "; ".join(
+                    f"angle {r_['angle_deg'] % 180:.1f} deg, period {r_['pattern_period_nm']:.0f} nm, modulation "
+                    f"{r_['modulation']:.2f}" for r_ in r["calibration"].get("angles", []) if r_.get("pattern_period_nm")))
             if proc is None or done == 1:          # a reused calibration's own warnings are given once
                 for wn in r["calibration"]["warnings"]:
                     warn(f"acquisition {i + 1}: {wn}" if proc is None else f"calibration ({cal_mode}): {wn}")
@@ -318,6 +327,8 @@ def cmd_recon(a):
                     _remove(part[k])
             else:
                 print(f"the {done} finished acquisition(s) are kept in {part['sr']}", file=sys.stderr)
+    for msg in deferred:
+        print(f"WARNING {msg}", file=sys.stderr)
     print(f"{n_acq} acquisition(s){f', {len(skipped)} skipped' if skipped else ''}, {h}x{w} -> {2 * h}x{2 * w}, "
           f"pixel {px:.5g} um ({px_from}), "
           f"model {meta['name']}, TTA {a.tta}, {dev}, {time.time() - t0:.1f} s, "

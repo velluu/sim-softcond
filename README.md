@@ -17,6 +17,8 @@
 
 <p align="center"><img src="docs/images/hero.png" alt="Widefield, Wiener SIM, sim-softcond and the reference SIM image of four BioSR structures" width="100%"></p>
 
+> **What it is for:** 2D-SIM with 3 angles x 3 phases. The shipped models are trained on BioSR (TIRF-SIM and GI-SIM, 62.6 nm camera pixels, 488 nm excitation) for four structures: CCPs, microtubules, F-actin and ER. Other structures and other microscopes need **Adapt to my microscope** with a few reference fields. Not for 3D-SIM or 5-phase data. Details in [what it is tested on](#what-it-is-tested-on-and-where-it-stops).
+
 sim-softcond reconstructs 2D-SIM with a small neural network that sees the nine raw frames together with a Wiener SIM image calibrated from those same frames. On held-out BioSR cells this 0.49-million-parameter network scores a higher PSNR than a 125-million-parameter network trained on the raw frames alone, in all four structures.
 
 <p align="center">
@@ -41,11 +43,11 @@ The installer downloads Python and PyTorch (the CUDA build on a PC with an NVIDI
 
 ## Use it in FIJI
 
-The dialog follows FIJI's deep-learning plugins (StarDist, CSBDeep): it runs on the open image, the model is picked by name and the rarely needed settings sit under Advanced options. Frame order and parameter estimation use fairSIM's names. Unlike those plugins it is installed with its own installer, not from a FIJI update site.
+The dialog follows FIJI's deep-learning plugins (StarDist, CSBDeep): it runs on the open image, the model is picked by name and the rarely needed settings sit under Advanced options. Like fairSIM and MUSICAL it asks for the optics up front, and frame order and parameter estimation use fairSIM's names. Unlike those plugins it is installed with its own installer, not from a FIJI update site.
 
-1. Restart FIJI after the install and open a raw SIM stack: 9 frames per acquisition (3 angles x 3 phases), or T x 9 frames for a time-lapse. A 9-channel hyperstack works too. The whole frame is always used: the pattern estimation needs full frames.
-2. Choose **Plugins > SIM SoftCond > SIM SoftCond Reconstruct**, pick the model of the structure you imaged and the frame order (`p,a` = phases fastest, fairSIM's default and the OMX order).
-3. FIJI opens `<image>_SR` with its pixel size set. Under **Show** you can also open the widefield image, the Wiener SIM image and two diagnostic maps. Pixel size, NA, wavelength, parameter estimation and the output folder are under **Advanced options**.
+1. Restart FIJI after the install and open a raw SIM stack: 9 frames per acquisition (3 angles x 3 phases), or T x 9 frames for a time-lapse. A 9-channel hyperstack works too. The whole frame is always used: the pattern estimation needs full frames. The image needs its pixel size (Image > Properties), or type it in the dialog: FIJI opens BioSR's `.mrc` files without one, enter 62.6 nm for them.
+2. Choose **Plugins > SIM SoftCond > SIM SoftCond Reconstruct**, pick the model of the structure you imaged, the frame order (`p,a` = phases fastest, fairSIM's default and the OMX order) and, if they differ from the model's, your pixel size, NA and emission wavelength.
+3. FIJI opens `<image>_SR` with its pixel size set, and the Log shows the pattern it found (angle, period and modulation per angle). Under **Show** you can also open the widefield image, the Wiener SIM image and two diagnostic maps. Parameter estimation, the model file and the output folder are under **Advanced options**.
 
 **Plugins > SIM SoftCond > SIM SoftCond Adapt to my microscope** fine-tunes a model with 2 to 10 fields that have a high-signal reference ([guide](docs/guide.md#adapting-to-your-microscope)).
 

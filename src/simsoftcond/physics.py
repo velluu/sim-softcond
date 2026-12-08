@@ -562,6 +562,15 @@ def calibration_warnings(rep):
         w.append(f"phase steps up to {max(steps):.0f} deg off the expected {360.0 / len(rep['angles'][0]['phases_deg']):.0f} "
                  "deg: check the frame order (--order), and that the stack has 3 angles x 3 phases per acquisition")
     fs = [a["carrier_cyc_per_um"] for a in rep["angles"]]
+    # a pattern finer than about lambda / (2 NA) cannot be projected through the objective: the pixel size (or NA or
+    # wavelength) is wrong. 0.85 keeps BioSR's TIRF-SIM pattern (173 nm against 188 nm) clear of it (audit 2026-12-08:
+    # an 80 nm stack read as 62.6 nm gave a 148 nm pattern and no warning)
+    wl, na = rep.get("wavelength_um"), rep.get("na")
+    limit_nm = 0.85 * 1000.0 * wl / (2.0 * na) if wl and na else 0.0
+    if max(fs) > 0 and 1000.0 / max(fs) < limit_nm:
+        w.append(f"pattern period {1000.0 / max(fs):.0f} nm is finer than the objective can project (about "
+                 f"{limit_nm:.0f} nm for NA {na:g} at {1000 * wl:.0f} nm): the pixel size is "
+                 "probably wrong. Check it (--pixel-size, or Image > Properties in FIJI)")
     if max(fs) > 0 and (max(fs) - min(fs)) / max(fs) > CARRIER_SPREAD_TOL:
         w.append(f"carrier magnitudes differ by more than {100 * CARRIER_SPREAD_TOL:.0f} % across angles "
                  f"({min(fs):.3f} to {max(fs):.3f} cyc/um): check the calibration or the frame order")

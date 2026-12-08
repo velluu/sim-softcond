@@ -25,14 +25,14 @@
 // persistKey: FIJI remembers each field under this name; without it every FIJI script with a field called
 // "model" or "order" would share one remembered value
 #@ String (visibility=MESSAGE, value="<html><b>sim-softcond</b>: 2D-SIM reconstruction of the open raw stack (3 angles x 3 phases).<br>Pick the model of the structure you imaged: a model for another structure can invent or remove structure.<br>Guide and how to cite: github.com/velluu/sim-softcond</html>", required=false, persist=false) header
-#@ String (label="Model", choices={"F-actin", "Microtubules", "CCPs", "ER", "F-actin (paper version)", "Microtubules (paper version)", "CCPs (paper version)", "ER (paper version)", "From file..."}, persistKey="simsoftcond.reconstruct.model") model
+#@ String (label="Model", choices={"choose the structure you imaged", "F-actin", "Microtubules", "CCPs", "ER", "F-actin (paper version)", "Microtubules (paper version)", "CCPs (paper version)", "ER (paper version)", "From file..."}, persistKey="simsoftcond.reconstruct.model") model
 #@ String (label="Frame order (fastest first)", choices={"p,a (phases fastest: fairSIM default, OMX)", "a,p (angles fastest)"}, persistKey="simsoftcond.reconstruct.frameorder") frameorder
-#@ String (label="Show", choices={"result only", "result and widefield", "result, widefield, Wiener and diagnostic maps"}, persistKey="simsoftcond.reconstruct.show") show
-#@ String (visibility=MESSAGE, value="<html><b>Advanced options</b></html>", required=false, persist=false) advanced
-#@ File (label="Model file (.pt, for From file...)", style="file", required=false, persistKey="simsoftcond.reconstruct.modelfile") modelfile
 #@ Double (label="Raw pixel size at the sample, nm (0 = from the image)", value=0, persist=false) pixel_nm
 #@ Double (label="Objective NA (0 = from the model)", value=0, persist=false) na
 #@ Double (label="Emission wavelength, nm (0 = from the model)", value=0, persist=false) wavelength_nm
+#@ String (label="Show", choices={"result only", "result and widefield", "result, widefield, Wiener and diagnostic maps"}, persistKey="simsoftcond.reconstruct.show") show
+#@ String (visibility=MESSAGE, value="<html><b>Advanced options</b></html>", required=false, persist=false) advanced
+#@ File (label="Model file (.pt, for From file...)", style="file", required=false, persistKey="simsoftcond.reconstruct.modelfile") modelfile
 #@ String (label="Parameter estimation", choices={"every acquisition", "once, reuse for the time-lapse", "load file"}, persistKey="simsoftcond.reconstruct.calmode") calmode
 #@ File (label="Parameter file (load file only, a saved calibration_saved.json)", style="file", required=false, persistKey="simsoftcond.reconstruct.calfile") calfile
 #@ Integer (label="Flip and rotation averages (1 to 8, 1 = fastest)", value=8, min=1, max=8, persistKey="simsoftcond.reconstruct.tta") tta
@@ -76,7 +76,7 @@ px = w_px; px_from = "weights file";
 img_px = imagePixelUm();
 if (pixel_um > 0) { px = pixel_um; px_from = "dialog"; }
 else if (img_px > 0) { px = img_px; px_from = "image metadata"; }
-else print("SIM_SoftCond: WARNING the image has no pixel size (Image > Properties), using the weights file's " + w_px + " um");
+else exit("The image has no pixel size. Enter the raw pixel size at the sample in nm in the dialog, or set it in\nImage > Properties (BioSR: 62.6 nm). The pattern estimation and the scale of the result depend on it.");
 use_na = w_na; if (na > 0) use_na = na;
 use_wl = w_wl; if (wavelength_nm > 0) use_wl = wavelength_nm / 1000;
 if (abs(px - w_px) / w_px > 0.05)
@@ -119,8 +119,9 @@ if (had_roi) { selectImage(srcid); run("Restore Selection"); }
 
 // results named after the image, so several cells can share one output folder
 stem = src;
-if (endsWith(toLowerCase(stem), ".tiff")) stem = substring(stem, 0, lengthOf(stem) - 5);
-else if (endsWith(toLowerCase(stem), ".tif")) stem = substring(stem, 0, lengthOf(stem) - 4);
+if (endsWith(toLowerCase(stem), ".ome.tif")) stem = substring(stem, 0, lengthOf(stem) - 8);
+dot = lastIndexOf(stem, ".");
+if (dot > 0 && lengthOf(stem) - dot <= 5) stem = substring(stem, 0, dot);   // .tif .tiff .mrc .dv .czi .nd2 ...
 prefix = work + stem + "_softcond";
 // clear what an earlier run left in this folder, so a failed run cannot open a stale result
 if (File.exists(prefix + "_error.txt")) dummy = File.delete(prefix + "_error.txt");
@@ -224,6 +225,7 @@ function jsonNumber(text, key) {
 
 // the weights file of the chosen model: the installed weights folder (next to the default weights) or the file given
 function modelPath(m, file, deflt) {
+    if (startsWith(m, "choose")) exit("Choose the model of the structure you imaged. A model for another structure can invent or remove structure.");
     if (m == "From file...") {
         if (file == "" || !File.exists(file)) exit("Choose the model file (.pt) under Advanced options, or pick a model by name.");
         return file;

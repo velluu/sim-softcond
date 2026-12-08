@@ -231,6 +231,7 @@ def test_calibrate_on_counts_from_one(tmp_path, capsys):
     assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration",
                      "--calibrate-on", "1"]) == 0
     assert "acquisition 1," in json.load(open(o + "_calibration.json"))["calibration_mode"]
+    capsys.readouterr()                            # the finished run's own warnings (no pixel size in this file)
     assert cli.main(["recon", f, "-w", w, "-o", o, "--device", "cpu", "--reuse-calibration",
                      "--calibrate-on", "3"]) == 2
     err = capsys.readouterr().err

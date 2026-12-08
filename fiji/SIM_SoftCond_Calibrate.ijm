@@ -14,7 +14,7 @@
 // persistKey: FIJI remembers each field under this name; without it every FIJI script with a field called
 // "model" or "output" would share one remembered value
 #@ String (visibility=MESSAGE, value="<html><b>sim-softcond</b>: adapt a model to your microscope with 2 to 10 reference fields.<br>Guide: github.com/velluu/sim-softcond</html>", required=false, persist=false) header
-#@ String (label="Start from model", choices={"F-actin (paper version)", "Microtubules (paper version)", "CCPs (paper version)", "ER (paper version)", "F-actin", "Microtubules", "CCPs", "ER", "From file..."}, persistKey="simsoftcond.calibrate.model") model
+#@ String (label="Start from model", choices={"choose the structure you imaged", "F-actin (paper version)", "Microtubules (paper version)", "CCPs (paper version)", "ER (paper version)", "F-actin", "Microtubules", "CCPs", "ER", "From file..."}, persistKey="simsoftcond.calibrate.model") model
 #@ File (label="Pairs folder (<field>_ref.tif + <field>_raw*.tif)", style="directory", persistKey="simsoftcond.calibrate.pairs") pairs
 #@ File (label="New model file to write (.pt)", style="save", persistKey="simsoftcond.calibrate.output") output
 #@ Boolean (label="First add a field from open images (active image = reference)", value=false, persistKey="simsoftcond.calibrate.build") build
@@ -22,7 +22,7 @@
 #@ String (visibility=MESSAGE, value="<html><b>Advanced options</b></html>", required=false, persist=false) advanced
 #@ File (label="Model file (.pt, for From file...)", style="file", required=false, persistKey="simsoftcond.calibrate.modelfile") modelfile
 #@ Integer (label="Fine-tuning steps", value=1000, min=50, max=20000, persistKey="simsoftcond.calibrate.steps") steps
-#@ Double (label="Raw pixel size at the sample, nm (0 = from the model)", value=0, persist=false) pixel_nm
+#@ Double (label="Raw pixel size at the sample, nm (needed)", value=0, persist=false) pixel_nm
 #@ Double (label="Objective NA (0 = from the model)", value=0, persist=false) na
 #@ Double (label="Emission wavelength, nm (0 = from the model)", value=0, persist=false) wavelength_nm
 // set by the installer, not shown
@@ -36,6 +36,8 @@ exe = installedPath(exe);
 weights = installedPath(weights);
 weights = modelPath(model, modelfile, weights);
 pixel_um = pixel_nm / 1000;
+// the new model stores this pixel size, and Reconstruct resamples other data to it, so it must be the real one
+if (pixel_nm <= 0) exit("Enter the raw pixel size of your microscope in nm (Advanced options). The new model is trained\nat that sampling and remembers it.");
 
 if (build) {
     if (nImages == 0) exit("Open the reference reconstruction first (it becomes <field>_ref.tif).");
@@ -54,7 +56,7 @@ if (build) {
         saveAs("Tiff", pairs + File.separator + field + "_raw" + suffix + ".tif");
         close();
     }
-    print("SIM_SoftCond_Calibrate: field " + field + ": reference and " + n + " raw stack(s) written to " + pairs);
+    print("SIM SoftCond Adapt: field " + field + ": reference and " + n + " raw stack(s) written to " + pairs);
 }
 
 list = getFileList(pairs);
@@ -64,9 +66,9 @@ for (i = 0; i < list.length; i++) {
     if (endsWith(low, "_ref.tif") || endsWith(low, "_ref.tiff")) nref++;
     if (indexOf(list[i], "_raw") > 0 && (endsWith(low, ".tif") || endsWith(low, ".tiff"))) nraw++;
 }
-print("SIM_SoftCond_Calibrate: " + nref + " reference field(s), " + nraw + " raw stack(s) in " + pairs);
+print("SIM SoftCond Adapt: " + nref + " reference field(s), " + nraw + " raw stack(s) in " + pairs);
 if (nref == 0 || nraw == 0) exit("The pairs folder needs <field>_ref.tif and <field>_raw*.tif files.");
-if (nref < 2) print("SIM_SoftCond_Calibrate: WARNING one field only. On BioTISR a single field sometimes hurt, use 2 to 10.");
+if (nref < 2) print("SIM SoftCond Adapt: WARNING one field only. On BioTISR a single field sometimes hurt, use 2 to 10.");
 
 // FIJI exec() returns stdout only, so every call also writes its error message to a file of its own
 infoerr = getDirectory("temp") + "simsoftcond_info_error_" + d2s(getTime(), 0) + ".txt";
@@ -78,8 +80,8 @@ px = jsonNumber(info, "pixel_size_um"); if (pixel_um > 0) px = pixel_um;
 use_na = jsonNumber(info, "na"); if (na > 0) use_na = na;
 use_wl = jsonNumber(info, "wavelength_um"); if (wavelength_nm > 0) use_wl = wavelength_nm / 1000;
 if (isNaN(px) || isNaN(use_na) || isNaN(use_wl)) exit("Could not read the weights file's optics. sim-softcond said:\n" + info);
-print("SIM_SoftCond_Calibrate: pixel " + d2s(px, 5) + " um, NA " + use_na + ", wavelength " + d2s(1000 * use_wl, 1) + " nm, " + steps + " steps");
-showStatus("sim-softcond: calibrating on " + nref + " field(s) ...");
+print("SIM SoftCond Adapt: pixel " + d2s(px, 5) + " um, NA " + use_na + ", wavelength " + d2s(1000 * use_wl, 1) + " nm, " + steps + " steps");
+showStatus("sim-softcond: adapting on " + nref + " field(s) ...");
 errfile = getDirectory("temp") + "simsoftcond_calibrate_error_" + d2s(getTime(), 0) + ".txt";
 before = "";
 if (File.exists(output)) before = File.dateLastModified(output);
@@ -91,12 +93,12 @@ if (File.exists(errfile)) {
     err = String.trim(File.openAsString(errfile));
     dummy = File.delete(errfile);
     out = notIn(msg, err); if (out != "") print(out);
-    exit("sim-softcond calibrate failed. Its message:\n" + err);
+    exit("sim-softcond adapt failed. Its message:\n" + err);
 }
 if (!File.exists(output) || File.dateLastModified(output) == before)
-    exit("sim-softcond calibrate did not write " + output + ". Its message:\n" + msg);
+    exit("sim-softcond adapt did not write " + output + ". Its message:\n" + msg);
 print(msg);
-print("SIM_SoftCond_Calibrate: done, new model " + output + ". To use it: SIM SoftCond Reconstruct, Model From file... and this file under Advanced options.");
+print("SIM SoftCond Adapt: done, new model " + output + ". To use it: SIM SoftCond Reconstruct, Model From file... and this file under Advanced options.");
 
 // the lines of text that are not lines of other
 function notIn(text, other) {
@@ -117,6 +119,7 @@ function jsonNumber(text, key) {
 
 // the weights file of the chosen model: the installed weights folder (next to the default weights) or the file given
 function modelPath(m, file, deflt) {
+    if (startsWith(m, "choose")) exit("Choose the model of the structure you imaged. A model for another structure can invent or remove structure.");
     if (m == "From file...") {
         if (file == "" || !File.exists(file)) exit("Choose the model file (.pt) under Advanced options, or pick a model by name.");
         return file;

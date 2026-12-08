@@ -70,7 +70,7 @@ Time-lapse: with `--reuse-calibration` the calibration comes from the brightest 
 The weights were trained on BioSR (one microscope). On another microscope, calibrate them with a few fields that have a high-SNR reference:
 
 1. Image 2 to 10 fixed fields twice: at your working signal (raw 9-frame stacks) and at high signal, reconstructed with your usual SIM software (the reference).
-2. Put them in one folder as `<field>_ref.tif` (reference, twice the raw size in each direction) and `<field>_raw*.tif` (one or more raw stacks of that field).
+2. Put them in one folder as `<field>_ref.tif` (reference, twice the raw size in each direction) and `<field>_raw*.tif` (one or more raw stacks of that field). The reference must sit exactly on the raw frames: a shift of one output pixel (about 31 nm) cost 4.2 to 6.6 dB in an audit, and the fine-tune then learns a blur. Check it by overlaying the reference on the widefield (mean of the 9 frames) upsampled 2x. Give your real pixel size: the new model stores it and is used at that sampling.
 3. Run (start from the `-b16` weights of your structure: the numbers below were measured that way, the `-b16-robust` weights were not tested as a starting point)
 
    ```bash
@@ -79,6 +79,8 @@ The weights were trained on BioSR (one microscope). On another microscope, calib
    ```
 
 4. `calibrate` prints how well the network fits your reference fields before and after (lower is better), warns if it did not improve, and prints the Wiener-calibration warnings of each raw stack (a stack with such a warning trains on a wrong Wiener image: replace it or leave it out). The fit is measured on the fields in the pairs folder, so it is not a test: before using the new weights, reconstruct a field that is not in the folder with the old and the new weights and compare both with its reference.
+
+Time-lapse with an adapted `-b16` model: "once, reuse" keeps the pattern phases of the calibration acquisition. If your pattern phase drifts between acquisitions (possible with chip-based phase stepping), estimate the parameters on every acquisition instead: in a simulated test with drifting phases, the reused phases lowered the result with no warning, the robust models were not affected.
 
 Use at least 2 fields: on a second microscope (BioTISR) 2 fields gave +0.54 to +0.83 dB, while a single field lost 0.98 dB in one of three tries. The network also learns the reference's background and texture, so a reference with reconstruction artefacts passes them on.
 
@@ -98,8 +100,9 @@ The dialog follows StarDist's layout and fairSIM's names:
 |---|---|
 | Model | the network of the structure you imaged, trained on BioSR. The plain names (F-actin ...) are recommended, "(paper version)" are the models of the paper. "From file..." takes a .pt file (Advanced options), for example one written by Adapt to my microscope or the 31.4M weights from the release page. A model used on another structure can invent or remove structure |
 | Frame order (fastest first) | `p,a`: the 3 phases of angle 1, then of angle 2, then of angle 3 (fairSIM's default, the OMX order). `a,p`: the 3 angles of phase 1, then phase 2 ... |
+| Pixel size, NA, wavelength | your optics, back to 0 at every run: pixel size 0 = from the image (an image without one is refused, so the scale of the result is never a guess), NA and wavelength 0 = the model's |
 | Show | the result only, or also the widefield (mean of the 9 frames), the Wiener SIM image and the two diagnostic maps. "Result only" writes only the result, its report and its warnings |
-| Advanced options | raw pixel size in nm (0 = from the image), NA and wavelength (0 = the model's), all three back to 0 at every run. Parameter estimation (every acquisition, once for a time-lapse, or load a saved `calibration_saved.json`), flip and rotation averages, output folder |
+| Advanced options | the model file, parameter estimation (every acquisition, once for a time-lapse, or load a saved `calibration_saved.json`), flip and rotation averages, output folder |
 
 The whole frame is always reconstructed: a selection on the image is ignored (the pattern estimation needs full frames), so crop the result. A colour image is refused: split the channels (Image > Color > Split Channels) and run each with its emission wavelength. A pixel size more than 5 % from the model's is handled by resampling the frames to the model's sampling and the result back.
 
@@ -191,7 +194,7 @@ If a GPU run stops with a cuDNN or CUDA error, the PyTorch build does not match 
 - The dependencies have minimum versions, not fixed ones: a later install gets newer PyTorch, NumPy and matplotlib than the tested ones.
 - Uninstalling leaves matplotlib's font cache and settings folders (shared with other programs) and, with --prefix, a parent folder the installer created.
 - Linux: with XDG_DATA_HOME set, the default install folder is $XDG_DATA_HOME/sim-softcond. macOS with bash as the login shell: the PATH line goes into ~/.bashrc, which Terminal does not read; run the command by its full path or add the line to ~/.bash_profile.
-- Tested on every change (GitHub Actions): install, run and uninstall on Linux, macOS (Apple Silicon) and Windows Server with CPU PyTorch. Tested by hand: the FIJI menu entries in a real FIJI 2.x on Linux (headless; the entries are unchanged since 0.5.1). Not yet tested: a Windows 10 or 11 desktop, the double-click on a Mac with Gatekeeper, a GPU on macOS or Windows.
+- Tested on every change (GitHub Actions): install, run and uninstall on Linux, macOS (Apple Silicon) and Windows Server with CPU PyTorch, with the FIJI folder given by hand. Tested by hand: the FIJI menu entries of 0.6.0 in a real FIJI 2.x on Linux (headless), the search for FIJI unpacked from its zip (`Downloads/fiji-latest-*/Fiji`) on Linux and with a test folder on Windows. Not yet tested: a full install on a Windows 10 or 11 desktop, the double-click on a Mac with Gatekeeper, the dialogs on screen, a GPU on macOS or Windows.
 
 ## Tests
 

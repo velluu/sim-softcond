@@ -21,6 +21,15 @@ if ($Fiji) {
       $d = Join-Path $b $n
       if ((Test-Path $d) -and (Test-Fiji $d)) { $found += (Resolve-Path $d).Path }
     }
+    # one folder down: FIJI's zip unpacks to fiji-latest-win64-jdk\Fiji when Extract All names the folder after the zip
+    if ($b -and (Test-Path $b)) {
+      foreach ($sub in @(Get-ChildItem -Path $b -Directory -Filter "fiji*" -ErrorAction SilentlyContinue)) {
+        foreach ($n in @("Fiji.app", "Fiji")) {
+          $d = Join-Path $sub.FullName $n
+          if ((Test-Path $d) -and (Test-Fiji $d)) { $found += (Resolve-Path $d).Path }
+        }
+      }
+    }
   }
   $found = $found | Select-Object -Unique
 }

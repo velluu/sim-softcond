@@ -20,7 +20,18 @@ else
       d="$base/$name"
       if is_fiji "$d"; then found+=("$(cd "$d" && pwd)"); fi
     done
+    # one folder down: FIJI's zip unpacks to fiji-latest-linux64-jdk/Fiji, and a download folder named after the zip
+    for d in "$base"/fiji*/Fiji.app "$base"/fiji*/Fiji "$base"/Fiji*/Fiji.app "$base"/Fiji*/Fiji; do
+      if [ -d "$d" ] && is_fiji "$d"; then found+=("$(cd "$d" && pwd)"); fi
+    done
   done
+  uniq=()                                          # the same FIJI reached twice (bash 3.2 on macOS: no mapfile)
+  for f in ${found[@]+"${found[@]}"}; do
+    dup=0
+    for u in ${uniq[@]+"${uniq[@]}"}; do [ "$u" = "$f" ] && dup=1; done
+    [ $dup = 1 ] || uniq+=("$f")
+  done
+  found=(${uniq[@]+"${uniq[@]}"})
 fi
 [ ${#found[@]} -gt 0 ] || { echo "FIJI: not found in the usual places"; exit 1; }
 
