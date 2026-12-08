@@ -37,7 +37,7 @@ So reconstruct the full frame and crop the result. If your camera records only a
 | `<structure>-b16` | `biosr-<structure>-unet-w2-b16.pt` | U-Net, 0.49M parameters, the published model | 2 MB |
 | `<structure>` | `biosr-<structure>-unet-w2.pt` | U-Net, 31.4M parameters, up to 0.77 dB better, 62x more compute | 126 MB |
 
-The 2 MB networks come with the installer and are in `weights/` of this repository. The 31.4M networks (126 MB each) are on the release page. `<structure>` is `CCPs`, `Microtubules`, `F-actin` or `ER`. Use the weights of the structure you imaged. `sim-softcond info <file>` prints what a weights file was trained on.
+The 2 MB networks come with the installer and are in `weights/` of this repository. The 31.4M networks (126 MB each) are on the release page. They need much more memory: about 34 GB of RAM and 9 minutes on 32 CPU threads for one 2048 x 2048 acquisition (the 2 MB networks: about 5 GB and under a minute). `<structure>` is `CCPs`, `Microtubules`, `F-actin` or `ER`. Use the weights of the structure you imaged: a model used on another structure can invent or remove structure without any warning (the CCPs model on microtubules drew filaments as chains of beads). `sim-softcond info <file>` prints what a weights file was trained on.
 
 ## Command line
 
@@ -54,7 +54,8 @@ Main `recon` options:
 |---|---|
 | `--tta 1-8` | flip and rotation averages, 8 by default, 1 is fastest |
 | `--order phase-major` | for stacks recorded as all angles at phase 1, then phase 2, ... |
-| `--pixel-size`, `--na`, `--wavelength` | your optics for the Wiener step: raw pixel at the sample in um (for example 0.065), NA, emission wavelength in um (for example 0.525). The network still expects about 62 nm raw pixels |
+| `--pixel-size`, `--na`, `--wavelength` | your optics: raw pixel at the sample in um (for example 0.08), NA, emission wavelength in um (for example 0.525). A pixel size more than 5 % from the model's is handled by Fourier-resampling the frames to the model's sampling (62.6 nm for the shipped models) and the result back to twice your sampling |
+| `--no-resample` | run the network on your camera grid as it is (the 0.5 behaviour) |
 | `--reuse-calibration` | time-lapse: calibrate once and reuse it, on the brightest acquisition or on `--calibrate-on N` (numbered from 1) |
 | `--save-calibration CAL.json`, `--load-calibration CAL.json` | keep a calibration and reuse it in later runs on frames of the same size |
 | `-o PREFIX` | results go to `PREFIX_sr.tif` and so on. A folder (existing, or ending in `/`) puts `<input name>_softcond_sr.tif` and so on in it |
@@ -91,22 +92,35 @@ The installer adds Plugins > SIM SoftCond > SIM SoftCond Reconstruct and > SIM S
 
 Restart FIJI afterwards. On Linux, FIJI needs a UTF-8 locale (the desktop default) to use an install folder with letters outside ASCII. A FIJI you cannot write into (one an administrator installed in C:\Program Files, /Applications or /opt) is skipped with a message; a FIJI in your own folders works.
 
-The commands follow FIJI's deep-learning plugins (StarDist, CSBDeep, DeepImageJ) and fairSIM's naming:
+The dialog follows StarDist's layout and fairSIM's names:
 
 | field | what it does |
 |---|---|
-| Model | the network of the structure you imaged, trained on BioSR. "robust" is recommended. "From file..." takes a .pt file (Advanced options), for example one written by Adapt to my microscope or the 31.4M weights from the release page |
-| Frame order (fastest first) | `p,a`: the 3 phases of angle 1, then of angle 2, then of angle 3 (the default). `a,p`: the 3 angles of phase 1, then phase 2 ... |
-| Show | the result only, or also the widefield (mean of the 9 frames), the Wiener SIM image and the two diagnostic maps |
-| Advanced options | raw pixel size in nm (0 = from the image), NA and wavelength (0 = the model's), parameter estimation (every acquisition, once for a time-lapse, or load a saved `_calibration.json`), test-time averages, output folder |
+| Model | the network of the structure you imaged, trained on BioSR. The plain names (F-actin ...) are recommended, "(paper version)" are the models of the paper. "From file..." takes a .pt file (Advanced options), for example one written by Adapt to my microscope or the 31.4M weights from the release page. A model used on another structure can invent or remove structure |
+| Frame order (fastest first) | `p,a`: the 3 phases of angle 1, then of angle 2, then of angle 3 (fairSIM's default, the OMX order). `a,p`: the 3 angles of phase 1, then phase 2 ... |
+| Show | the result only, or also the widefield (mean of the 9 frames), the Wiener SIM image and the two diagnostic maps. "Result only" writes only the result, its report and its warnings |
+| Advanced options | raw pixel size in nm (0 = from the image), NA and wavelength (0 = the model's), all three back to 0 at every run. Parameter estimation (every acquisition, once for a time-lapse, or load a saved `calibration_saved.json`), flip and rotation averages, output folder |
 
-The results open as `<image>_SR`, `<image>_widefield`, `<image>_Wiener`, `<image>_TTA_spread` and `<image>_departure`, and are saved as `<image>_softcond_*.tif` in the output folder (empty = FIJI's temporary folder, where they stay until you delete them). Only 2D-SIM with 3 angles x 3 phases is supported: a stack whose frame count is also a multiple of 15 (3D-SIM, 5 phases) gets a warning in the Log.
+The whole frame is always reconstructed: a selection on the image is ignored (the pattern estimation needs full frames), so crop the result. A colour image is refused: split the channels (Image > Color > Split Channels) and run each with its emission wavelength. A pixel size more than 5 % from the model's is handled by resampling the frames to the model's sampling and the result back.
 
-Both commands run headless (or from a batch script) on a file with `input=`:
+The results open as `<image>_SR`, `<image>_widefield`, `<image>_Wiener`, `<image>_spread` and `<image>_vs_Wiener`, and are saved as `<image>_softcond_*.tif` in the output folder (empty = a new folder in FIJI's temporary folder, where they stay until you delete them). Only 2D-SIM with 3 angles x 3 phases is supported: when the pattern estimation warns and the frame count is a multiple of 15, the warning adds that 3D-SIM and 5-phase data are not supported.
+
+Both commands can be recorded with Plugins > Macros > Record... The recorded line runs on the active image, so a batch loop opens each file and calls it:
+
+```
+list = getFileList("/path/to/raw/");
+for (i = 0; i < list.length; i++) {
+    open("/path/to/raw/" + list[i]);
+    run("SIM SoftCond Reconstruct", "model=F-actin frameorder=[p,a (phases fastest: fairSIM default, OMX)] show=[result only] pixel_nm=0 na=0 wavelength_nm=0 calmode=[every acquisition] tta=8 outdir=[/path/to/out]");
+    close("*");
+}
+```
+
+Headless, give the full path of the installed command and the raw file with `input=` (the launcher in the Fiji.app folder, for example `fiji-linux-x64` on Linux with a current FIJI):
 
 ```bash
-ImageJ-linux64 --headless --console --run SIM_SoftCond_Reconstruct.ijm \
-  'input="raw.tif",model="CCPs (robust)",frameorder="p,a (phases of angle 1, then angle 2 ...)",show="result only",pixel_nm=0,na=0,wavelength_nm=0,calmode="every acquisition",calfile="",tta=8,modelfile="",outdir="out"'
+/path/to/Fiji.app/fiji-linux-x64 --headless --run /path/to/Fiji.app/scripts/Plugins/SIM_SoftCond/SIM_SoftCond_Reconstruct.ijm \
+  'input="raw.tif",model="CCPs",frameorder="p,a (phases fastest: fairSIM default, OMX)",show="result only",pixel_nm=0,na=0,wavelength_nm=0,calmode="every acquisition",calfile="",tta=8,modelfile="",outdir="/path/to/out"'
 ```
 
 With a pip install (below), install the macros by hand: copy `fiji/SIM_SoftCond.ijm` to `Fiji.app/scripts/Plugins/SIM_SoftCond/SIM_SoftCond_Reconstruct.ijm` and `fiji/SIM_SoftCond_Calibrate.ijm` to `.../SIM_SoftCond_Adapt_to_my_microscope.ijm`. In each, put the full path of the `sim-softcond` program in the `value="sim-softcond"` of the `exe` line and the full path of one of the `weights/*.pt` files in the `weights` line (`where.exe sim-softcond` on Windows, `which sim-softcond` on macOS and Linux). Restart FIJI.
@@ -136,9 +150,9 @@ frames = [reconstruct(a, model, meta, tta=1, device=dev, calibration=proc, diagn
 |---|---|
 | `_sr.tif` | reconstruction, twice the raw sampling, values 0 to 1. A time-lapse is saved as T frames. Each acquisition is scaled to 0 to 1 on its own (as in training), so intensities are not comparable across a time-lapse: use the raw frames for photometry |
 | `_wiener.tif` | the Wiener SIM image the network is conditioned on |
-| `_tta_std.tif` | spread of the flip and rotation predictions. It mostly follows where the signal is: on BioTISR it marked the largest errors no better than the reconstruction's own brightness |
-| `_departure.tif` | smoothed difference between the reconstruction and the gain-matched Wiener image, at about 300 nm and coarser (it keeps 21 % of a 333 nm grating, 6 % at 250 nm, under 1 % at the 188 nm diffraction limit). It marks where to look (added or removed structure, but also removed noise), not where the output is wrong, and it cannot show detail added or removed below the diffraction limit |
-| `_calibration.json` | per angle: direction, carrier frequency, pattern period, the phase of each of its 3 frames, modulation (for each acquisition, or once when a calibration is reused, then with each acquisition's `pattern_strength_ratio`), skipped acquisitions (numbered from 1), the pixel size and where it came from, timing and settings |
+| `_tta_std.tif` (`<image>_spread` in FIJI) | spread of the flip and rotation predictions. It mostly follows where the signal is: on BioTISR it marked the largest errors no better than the reconstruction's own brightness |
+| `_departure.tif` (`<image>_vs_Wiener` in FIJI) | smoothed difference between the reconstruction and the gain-matched Wiener image, at about 300 nm and coarser (it keeps 21 % of a 333 nm grating, 6 % at 250 nm, under 1 % at the 188 nm diffraction limit). It marks where to look (added or removed structure, but also removed noise), not where the output is wrong, and it cannot show detail added or removed below the diffraction limit. It does not catch a model used on the wrong structure (audit 2026-12-08) |
+| `_calibration.json` | per angle: direction, carrier frequency, pattern period, the phase of each of its 3 frames, modulation (for each acquisition, or once when a calibration is reused, then with each acquisition's `pattern_strength_ratio`), skipped acquisitions (numbered from 1), the pixel size and where it came from, the sampling the network ran at (`network_pixel_size_um`), timing and settings |
 | `_warnings.txt` | every warning of the run (calibration, weak patterns, saturated pixels, skipped acquisitions, optics that differ from the training data), empty when there are none |
 
 ## Install with pip (without the installer)

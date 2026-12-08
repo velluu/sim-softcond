@@ -96,8 +96,8 @@ class GpuCalibrator:
         hpf[mm] = hpf[mm] / otf[mm]
         hpf[~mm] = 0
         self.hpf = T(np.fft.fftshift(hpf))
-        xx_p = np.arange(-Nx / 2 * dx, Nx / 2 * dx, dx, dtype=np.double)
-        yy_p = np.arange(-Ny / 2 * dy, Ny / 2 * dy, dy, dtype=np.double)
+        xx_p = np.arange(-Nx / 2 * dx, Nx / 2 * dx, dx, dtype=np.double)[:Nx]  # a float step can give N+1 points
+        yy_p = np.arange(-Ny / 2 * dy, Ny / 2 * dy, dy, dtype=np.double)[:Ny]  # a float step can give N+1 points
         assert xx_p.shape == (Nx,) and yy_p.shape == (Ny,), "find_phase grid length differs from the frame size"
         self.k2 = 2 * pi * p.NA / p.wavelength
         self.xx_p, self.yy_p = T(xx_p), T(yy_p)

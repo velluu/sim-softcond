@@ -14,7 +14,7 @@
 // persistKey: FIJI remembers each field under this name; without it every FIJI script with a field called
 // "model" or "output" would share one remembered value
 #@ String (visibility=MESSAGE, value="<html><b>sim-softcond</b>: adapt a model to your microscope with 2 to 10 reference fields.<br>Guide: github.com/velluu/sim-softcond</html>", required=false, persist=false) header
-#@ String (label="Start from model", choices={"F-actin", "Microtubules", "CCPs", "ER", "F-actin (robust)", "Microtubules (robust)", "CCPs (robust)", "ER (robust)", "From file..."}, persistKey="simsoftcond.calibrate.model") model
+#@ String (label="Start from model", choices={"F-actin (paper version)", "Microtubules (paper version)", "CCPs (paper version)", "ER (paper version)", "F-actin", "Microtubules", "CCPs", "ER", "From file..."}, persistKey="simsoftcond.calibrate.model") model
 #@ File (label="Pairs folder (<field>_ref.tif + <field>_raw*.tif)", style="directory", persistKey="simsoftcond.calibrate.pairs") pairs
 #@ File (label="New model file to write (.pt)", style="save", persistKey="simsoftcond.calibrate.output") output
 #@ Boolean (label="First add a field from open images (active image = reference)", value=false, persistKey="simsoftcond.calibrate.build") build
@@ -22,9 +22,9 @@
 #@ String (visibility=MESSAGE, value="<html><b>Advanced options</b></html>", required=false, persist=false) advanced
 #@ File (label="Model file (.pt, for From file...)", style="file", required=false, persistKey="simsoftcond.calibrate.modelfile") modelfile
 #@ Integer (label="Fine-tuning steps", value=1000, min=50, max=20000, persistKey="simsoftcond.calibrate.steps") steps
-#@ Double (label="Raw pixel size at the sample, nm (0 = from the model)", value=0, persistKey="simsoftcond.calibrate.pixel_nm") pixel_nm
-#@ Double (label="Objective NA (0 = from the model)", value=0, persistKey="simsoftcond.calibrate.na") na
-#@ Double (label="Emission wavelength, nm (0 = from the model)", value=0, persistKey="simsoftcond.calibrate.wavelength_nm") wavelength_nm
+#@ Double (label="Raw pixel size at the sample, nm (0 = from the model)", value=0, persist=false) pixel_nm
+#@ Double (label="Objective NA (0 = from the model)", value=0, persist=false) na
+#@ Double (label="Emission wavelength, nm (0 = from the model)", value=0, persist=false) wavelength_nm
 // set by the installer, not shown
 #@ String (visibility=INVISIBLE, persist=false, label="sim-softcond executable", value="sim-softcond", persistKey="simsoftcond.exe") exe
 #@ File (visibility=INVISIBLE, persist=false, label="Default weights", required=false, style="file", persistKey="simsoftcond.calibrate.weights") weights
@@ -69,7 +69,7 @@ if (nref == 0 || nraw == 0) exit("The pairs folder needs <field>_ref.tif and <fi
 if (nref < 2) print("SIM_SoftCond_Calibrate: WARNING one field only. On BioTISR a single field sometimes hurt, use 2 to 10.");
 
 // FIJI exec() returns stdout only, so every call also writes its error message to a file of its own
-infoerr = getDirectory("temp") + "simsoftcond_info_error_" + getTime() + ".txt";
+infoerr = getDirectory("temp") + "simsoftcond_info_error_" + d2s(getTime(), 0) + ".txt";
 info = exec(exe, "info", weights, "--error-file", infoerr);
 if (File.exists(infoerr)) { info = info + notIn(File.openAsString(infoerr), info); dummy = File.delete(infoerr); }
 if (indexOf(info, "Cannot run program") >= 0)
@@ -80,7 +80,7 @@ use_wl = jsonNumber(info, "wavelength_um"); if (wavelength_nm > 0) use_wl = wave
 if (isNaN(px) || isNaN(use_na) || isNaN(use_wl)) exit("Could not read the weights file's optics. sim-softcond said:\n" + info);
 print("SIM_SoftCond_Calibrate: pixel " + d2s(px, 5) + " um, NA " + use_na + ", wavelength " + d2s(1000 * use_wl, 1) + " nm, " + steps + " steps");
 showStatus("sim-softcond: calibrating on " + nref + " field(s) ...");
-errfile = getDirectory("temp") + "simsoftcond_calibrate_error_" + getTime() + ".txt";
+errfile = getDirectory("temp") + "simsoftcond_calibrate_error_" + d2s(getTime(), 0) + ".txt";
 before = "";
 if (File.exists(output)) before = File.dateLastModified(output);
 msg = exec(exe, "calibrate", pairs, "-w", weights, "-o", output, "--steps", "" + steps, "--error-file", errfile,
@@ -121,8 +121,8 @@ function modelPath(m, file, deflt) {
         if (file == "" || !File.exists(file)) exit("Choose the model file (.pt) under Advanced options, or pick a model by name.");
         return file;
     }
-    robust = endsWith(m, " (robust)");
-    name = m; if (robust) name = substring(m, 0, lengthOf(m) - 9);
+    robust = !endsWith(m, " (paper version)");
+    name = m; if (!robust) name = substring(m, 0, lengthOf(m) - 16);
     f = "biosr-" + name + "-unet-w2-b16";
     if (robust) f = f + "-robust";
     dir = File.getParent(deflt);

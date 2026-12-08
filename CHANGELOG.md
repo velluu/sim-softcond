@@ -9,7 +9,15 @@ The FIJI commands now work like FIJI's deep-learning plugins (StarDist, CSBDeep,
 - Show: the result only, or also a widefield image (the mean of the 9 frames, as fairSIM shows), the Wiener image and the diagnostic maps. Windows are named `<image>_SR`, `<image>_widefield` ...
 - The rarely needed fields sit under Advanced options, with a header line linking the guide.
 - Menu entries are named SIM SoftCond Reconstruct and SIM SoftCond Adapt to my microscope, so a macro line names the tool. Installing over 0.5.x removes the old entries.
-- A 9-channel hyperstack is read as it is. A frame count that is also a multiple of 15 (3D-SIM or 5 phases, not supported) gets a warning.
+- A 9-channel hyperstack is read as it is. When the pattern estimation warns and the frame count is a multiple of 15, the warning adds that 3D-SIM and 5-phase data are not supported.
+
+Fixes from two independent audits (2026-12-08):
+
+- Pixel sizes more than 5 % from the model's (for example 80 nm on an OMX) are now Fourier-resampled to the model's sampling for the network and the result back, in the command line and FIJI. On BioSR resampled to 80 nm this recovered 1.2 to 4.2 dB. `--no-resample` keeps the old behaviour. Models written by Adapt to my microscope carry your pixel size and are not resampled.
+- Some frame and pixel size combinations (for example 502 px at 58 nm) crashed in the pattern estimation with "operands could not be broadcast": a float-step grid could get one point too many. Fixed in all backends, results on every size that worked before are unchanged bit for bit.
+- FIJI: a selection on the image no longer crops the input (the whole frame is used), "Show: result only" no longer writes the diagnostic maps, an empty output folder means a new temporary folder (it was FIJI's working folder), temporary names are unique, a colour image gets a message on how to split it, the pixel size, NA and wavelength fields start at 0 every run, and the 3D-SIM hint no longer fires on every 2D time-lapse with a multiple of 5 acquisitions.
+- Plainer names: the models are "F-actin" (recommended) and "F-actin (paper version)", "flip and rotation averages", the maps open as `<image>_spread` and `<image>_vs_Wiener`, the Log says "warnings" instead of "calibration warnings".
+- README and guide: what it is tested on and where it stops (matching structure, chip-SIM, 3D-SIM, photometry, memory), the recorded macro form, and the headless command for current FIJI.
 
 ## 0.5.6 (2026-11-29)
 

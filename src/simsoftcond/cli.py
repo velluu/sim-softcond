@@ -109,7 +109,7 @@ def cmd_recon(a):
     from .infer import reconstruct
     from .io import open_tiff_series, read_any, read_pixel_size, split_acquisitions
     from .model import load_weights
-    from .physics import calibrate_series, check_frame_shape, merge_physics, processor_from_state
+    from .physics import calibrate_series, check_frame_shape, fourier_resize, merge_physics, processor_from_state
     dev = _device(a.device)
     if a.calibrate_on != "brightest" and (a.load_calibration or not (a.reuse_calibration or a.save_calibration)):
         raise UserError("--calibrate-on needs --reuse-calibration or --save-calibration and cannot go with "
@@ -166,9 +166,15 @@ def cmd_recon(a):
             warn(f"the input file's pixel size ({file_px:.5g} um) is not usable, so {phys['pixel_size_um']} um from "
                  f"the weights file is used: {e}. Give --pixel-size")
     px_in = override["pixel_size_um"]
-    if px_in and abs(px_in - phys["pixel_size_um"]) / phys["pixel_size_um"] > 0.05:
-        warn(f"pixel size {px_in:.5g} um differs from the training data ({phys['pixel_size_um']} um): the network "
-             "sees a different sampling than it learned")
+    px_train = phys["pixel_size_um"]
+    resample_to = None                             # (H2, W2): the frames at the training sampling for the network
+    if px_in and abs(px_in - px_train) / px_train > 0.05:
+        if a.no_resample:
+            warn(f"pixel size {px_in:.5g} um differs from the training data ({px_train} um) and --no-resample is "
+                 "set: the network sees a different sampling than it learned")
+        else:
+            h0, w0 = acqs.shape[2], acqs.shape[3]
+            resample_to = (int(round(h0 * px_in / px_train)), int(round(w0 * px_in / px_train)))
     for k, label in (("na", "NA"), ("wavelength_um", "wavelength")):
         v = override.get(k)
         if v and abs(v - phys[k]) / phys[k] > 0.05:
@@ -176,6 +182,28 @@ def cmd_recon(a):
                  "its warnings (on BioTISR a 7 to 10 % change of NA or wavelength turned a right calibration wrong)")
     phys = merge_physics(phys, override)
     px = phys["pixel_size_um"]
+    n_acq, h, w = len(acqs), acqs.shape[2], acqs.shape[3]
+    # Saturated or hot pixels become the 99.9th percentile of the training normalisation and squeeze the real
+    # signal into a small part of the range (audit 2026-11-29: 250 hot pixels, 0.1 %, already change the output,
+    # 300 make it nearly black). Clean stacks have 1 or 2 pixels at their maximum (16 checked). Checked on the
+    # frames as recorded, before any resampling.
+    saturated = [None] * n_acq
+    for i, st in enumerate(acqs):
+        top = st.max()
+        n_top = int(np.count_nonzero(st == top))
+        if np.isfinite(top) and n_top > SATURATED_FRACTION * st.size and top > st.min():   # not a blank stack
+            saturated[i] = (f"acquisition {i + 1}: {n_top} pixels ({100 * n_top / st.size:.2f} %) sit at the maximum "
+                            f"{float(top):g}: saturated or hot pixels. They take over the intensity scaling the network "
+                            "was trained with: from about 0.1 % hot pixels the reconstruction fails. Lower the exposure "
+                            "or correct hot pixels first")
+    px_net, phys_report = px, phys                 # the report keeps the recorded optics
+    if resample_to is not None:
+        px_net = px * h / resample_to[0]
+        acqs = np.stack([np.clip(fourier_resize(st, resample_to), 0, None) for st in acqs])
+        override["pixel_size_um"] = px_net
+        phys = merge_physics(phys, override)
+        print(f"pixel size {px:.5g} um: the frames are resampled to {px_net:.5g} um ({h}x{w} -> {resample_to[0]}x"
+              f"{resample_to[1]}), the sampling the network was trained on, and the result back to {px / 2:.5g} um")
     proc, cal_mode = None, "every acquisition calibrated on its own frames"
     check_frame_shape(acqs.shape[1:], phys["angles"] * phys["phases"])
     if a.load_calibration:
@@ -198,7 +226,6 @@ def cmd_recon(a):
             proc, cal_mode = None, "every acquisition calibrated on its own frames"
     if proc is None and str(dev).startswith("cuda") and a.gpu_calibration in ("auto", "on"):
         cal_mode += ", on the GPU"
-    n_acq, h, w = len(acqs), acqs.shape[2], acqs.shape[3]
     # Results are written under .partial names while the run goes (each acquisition as soon as it is done, low
     # memory on long time-lapses) and get their final names only when the whole run succeeded, <out>_sr.tif last.
     # Results an earlier run left under this prefix are removed first, so a failed run never leaves a result that
@@ -224,16 +251,8 @@ def cmd_recon(a):
     try:
         for i, st in enumerate(acqs):
             t1 = time.time()
-            # Saturated or hot pixels become the 99.9th percentile of the training normalisation and squeeze the real
-            # signal into a small part of the range (audit 2026-11-29: 250 hot pixels, 0.1 %, already change the
-            # output, 300 make it nearly black). Clean stacks have 1 or 2 pixels at their maximum (16 checked).
-            top = st.max()
-            n_top = int(np.count_nonzero(st == top))
-            if np.isfinite(top) and n_top > SATURATED_FRACTION * st.size and top > st.min():   # not a blank stack
-                warn(f"acquisition {i + 1}: {n_top} pixels ({100 * n_top / st.size:.2f} %) sit at the maximum "
-                     f"{float(top):g}: saturated or hot pixels. They take over the intensity scaling the network was "
-                     "trained with: from about 0.1 % hot pixels the reconstruction fails. Lower the exposure or "
-                     "correct hot pixels first")
+            if saturated[i]:
+                warn(saturated[i])
             try:
                 r = reconstruct(st, model, meta, tta=a.tta, device=dev, physics=override, calibration=proc,
                                 gpu_wiener={"auto": "auto", "on": True, "off": False}[a.gpu_wiener],
@@ -245,6 +264,9 @@ def cmd_recon(a):
                 first_skip = first_skip or str(e)
                 warn(f"acquisition {i + 1}: skipped, written as a zero frame ({e})")
                 continue
+            if resample_to is not None:            # back to twice the recorded sampling
+                for k in keys:
+                    r[k] = np.clip(fourier_resize(r[k], (2 * h, 2 * w)), 0, 1 if k == "sr" else None)
             times.append(time.time() - t1)
             for k in keys:
                 if n_acq == 1:
@@ -269,7 +291,8 @@ def cmd_recon(a):
         steady = times[1:] if len(times) > 1 else times
         with open(part["calibration"], "w", encoding="utf-8") as fh:
             json.dump(dict(weights=meta["name"], structure=meta["structure"], tta=a.tta, device=dev,
-                           calibration_mode=cal_mode, physics=phys, pixel_size_from=px_from, warnings=warns,
+                           calibration_mode=cal_mode, physics=phys_report, pixel_size_from=px_from, warnings=warns,
+                           pixel_size_recorded_um=px, network_pixel_size_um=px_net,
                            skipped=skipped,
                            ms_per_acquisition=dict(first=1000 * times[0],
                                                    median_after_first=1000 * float(np.median(steady))),
@@ -538,6 +561,10 @@ def _main(argv):
     r.add_argument("--na", type=float, help="objective NA for the Wiener step (default: training value)")
     r.add_argument("--no-diagnostics", action="store_true",
                    help="skip the three diagnostic maps (the reconstruction, calibration report and warnings are written)")
+    r.add_argument("--no-resample", action="store_true",
+                   help="run the network on the raw grid even when the pixel size differs from the training data by "
+                        "more than 5 %% (by default the frames are Fourier-resampled to the training sampling and the "
+                        "result back)")
     r.add_argument("--reuse-calibration", action="store_true",
                    help="time-lapse: calibrate the Wiener step once (on --calibrate-on) and reuse it for every acquisition")
     r.add_argument("--calibrate-on", default="brightest",

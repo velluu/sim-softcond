@@ -477,24 +477,24 @@ class BaseSimProcessor3D(BaseSimProcessor):
             kr = torch.as_tensor(self._kr, device=self.tdev)
             otf = torch.ones((self.Ny, self.Nx), dtype=torch.float32, device=self.tdev)
             imgnsum = torch.zeros((self._nsteps, img.shape[1], img.shape[2]), dtype=torch.float32, device=self.tdev)
-            xx = torch.arange(-self.Nx / 2 * self._dx, self.Nx / 2 * self._dx, self._dx, dtype=torch.float64, device=self.tdev)
-            yy = torch.arange(-self.Ny / 2 * self._dy, self.Ny / 2 * self._dy, self._dy, dtype=torch.float64, device=self.tdev)
+            xx = torch.arange(-self.Nx / 2 * self._dx, self.Nx / 2 * self._dx, self._dx, dtype=torch.float64, device=self.tdev)[:self.Nx]  # a float step can give N+1 points
+            yy = torch.arange(-self.Ny / 2 * self._dy, self.Ny / 2 * self._dy, self._dy, dtype=torch.float64, device=self.tdev)[:self.Ny]  # a float step can give N+1 points
             (TF, FFT, xp) = (self._tf_pytorch, torch.fft, torch)
         elif useCupy:
             img = cp.asarray(img, dtype=cp.float32)
             kr = cp.asarray(self._kr)
             otf = cp.ones((self.Ny, self.Nx), dtype=cp.float32)
             imgnsum = cp.zeros((self._nsteps, img.shape[1], img.shape[2]), dtype=cp.float32)
-            xx = cp.arange(-self.Nx / 2 * self._dx, self.Nx / 2 * self._dx, self._dx, dtype=cp.float64)
-            yy = cp.arange(-self.Ny / 2 * self._dy, self.Ny / 2 * self._dy, self._dy, dtype=cp.float64)
+            xx = cp.arange(-self.Nx / 2 * self._dx, self.Nx / 2 * self._dx, self._dx, dtype=cp.float64)[:self.Nx]  # a float step can give N+1 points
+            yy = cp.arange(-self.Ny / 2 * self._dy, self.Ny / 2 * self._dy, self._dy, dtype=cp.float64)[:self.Ny]  # a float step can give N+1 points
             (TF, FFT, xp) = (self._tf_cupy, cp.fft, cp)
         else:
             img = np.float32(img)
             kr = self._kr
             otf = np.ones((self.Ny, self.Nx), dtype = np.float32)
             imgnsum = np.zeros((self._nsteps, img.shape[1], img.shape[2]), dtype = np.single)
-            xx = np.arange(-self.Nx / 2 * self._dx, self.Nx / 2 * self._dx, self._dx, dtype=np.double)
-            yy = np.arange(-self.Ny / 2 * self._dy, self.Ny / 2 * self._dy, self._dy, dtype=np.double)
+            xx = np.arange(-self.Nx / 2 * self._dx, self.Nx / 2 * self._dx, self._dx, dtype=np.double)[:self.Nx]  # a float step can give N+1 points
+            yy = np.arange(-self.Ny / 2 * self._dy, self.Ny / 2 * self._dy, self._dy, dtype=np.double)[:self.Ny]  # a float step can give N+1 points
             (TF, FFT, xp) = (self._tf, np.fft, np)
 
         k = np.sqrt(kx * kx + ky * ky)

@@ -566,3 +566,23 @@ def calibration_warnings(rep):
         w.append(f"carrier magnitudes differ by more than {100 * CARRIER_SPREAD_TOL:.0f} % across angles "
                  f"({min(fs):.3f} to {max(fs):.3f} cyc/um): check the calibration or the frame order")
     return w
+
+
+def fourier_resize(a, shape):
+    """Fourier-resample the last two axes of a to shape (H2, W2): the spectrum is cropped or zero-padded around
+    its centre, the mean intensity is kept. Used to bring frames from another camera sampling to the sampling the
+    network was trained on (audit 2026-12-08: on BioSR resampled to 80 nm, running the network at its own sampling
+    recovered 1.2 to 4.2 dB)."""
+    from scipy import fft as sfft
+    a = np.asarray(a, dtype=np.float32)
+    H, W = a.shape[-2:]
+    H2, W2 = int(shape[0]), int(shape[1])
+    if (H2, W2) == (H, W):
+        return a.copy()
+    F = sfft.fftshift(sfft.fft2(a, axes=(-2, -1)), axes=(-2, -1))
+    G = np.zeros(a.shape[:-2] + (H2, W2), dtype=F.dtype)
+    h, w = min(H, H2), min(W, W2)
+    sy, sx, dy, dx = H // 2 - h // 2, W // 2 - w // 2, H2 // 2 - h // 2, W2 // 2 - w // 2
+    G[..., dy:dy + h, dx:dx + w] = F[..., sy:sy + h, sx:sx + w]
+    out = sfft.ifft2(sfft.ifftshift(G, axes=(-2, -1)), axes=(-2, -1)).real * (H2 * W2) / (H * W)
+    return out.astype(np.float32)

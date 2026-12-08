@@ -3,33 +3,39 @@
 // (StarDist, CSBDeep, DeepImageJ): it runs on the active image, the model is chosen by name, the rarely needed
 // settings sit under Advanced options, and the result opens as <image>_SR.
 //
-// Input: the active image. 9 frames per acquisition (3 angles x 3 phases), angle-major by default, or T x 9 for
-// a time-lapse. A 9-channel image or a 9-channel time-lapse hyperstack works as it is.
-// Model: the network trained on that structure (BioSR). "robust" is the recommended one. "From file..." takes a
-// .pt file, for example one written by SIM SoftCond Calibrate or the 31.4M weights from the release page.
+// Input: the active image, always the whole frame (a selection is ignored). 9 frames per acquisition (3 angles x
+// 3 phases), phases fastest (p,a) by default, or T x 9 for a time-lapse. A 9-channel image or a 9-channel
+// time-lapse hyperstack works as it is. A colour image (2 or more channels other than 9) is refused: split it first.
+// Model: the network trained on that structure (BioSR). The plain names are the recommended models, trained to
+// tolerate a poor pattern fit. "(paper version)" are the models of the paper. "From file..." takes a .pt file,
+// for example one written by SIM SoftCond Adapt to my microscope or the 31.4M weights from the release page.
 // Optics: pixel size 0 = read from the image (Image > Properties), else the model's value. NA 0 and wavelength 0 =
-// the model's values. A pixel size more than 5 % from the model's is warned about.
-// Calibration: "every acquisition" measures the pattern on each acquisition's own frames. "once, reuse" measures
-// it on the brightest acquisition and reuses it for the whole time-lapse (saved as calibration_saved.json in the
-// output folder). "load file" reuses a calibration saved earlier.
-// Output: <image>_SR, and with "Show Wiener image and diagnostic maps" also <image>_Wiener, <image>_TTA_spread and
-// <image>_departure. The files are written to the output folder (empty = FIJI's temporary folder).
-// Headless or batch: --run this file with input="/path/to/raw.tif",model="CCPs (robust)",... (docs/guide.md).
+// the model's values. These three start at 0 every time. A pixel size more than 5 % from the model's: the frames
+// are resampled to the model's sampling for the network and the result back.
+// Parameter estimation: "every acquisition" measures the pattern on each acquisition's own frames. "once, reuse"
+// measures it on the brightest acquisition and reuses it for the whole time-lapse (saved as calibration_saved.json
+// in the output folder). "load file" reuses parameters saved earlier.
+// Output: <image>_SR, and with Show also <image>_widefield, <image>_Wiener,
+// <image>_spread (spread over flips and rotations) and <image>_vs_Wiener (where the result differs from the Wiener
+// image). The files are written to the output folder (empty = a new folder in FIJI's temporary folder).
+// Macro: run("SIM SoftCond Reconstruct", "model=F-actin frameorder=[p,a (phases fastest: fairSIM default, OMX)]
+// show=[result only] pixel_nm=0 na=0 wavelength_nm=0 calmode=[every acquisition] tta=8"); on the active image.
+// Headless or batch: --run this file with input="/path/to/raw.tif",model="CCPs",... (docs/guide.md).
 
 // persistKey: FIJI remembers each field under this name; without it every FIJI script with a field called
 // "model" or "order" would share one remembered value
-#@ String (visibility=MESSAGE, value="<html><b>sim-softcond</b>: 2D-SIM reconstruction of the open raw stack (3 angles x 3 phases).<br>Guide and how to cite: github.com/velluu/sim-softcond</html>", required=false, persist=false) header
-#@ String (label="Model", choices={"F-actin (robust)", "Microtubules (robust)", "CCPs (robust)", "ER (robust)", "F-actin", "Microtubules", "CCPs", "ER", "From file..."}, persistKey="simsoftcond.reconstruct.model") model
-#@ String (label="Frame order (fastest first)", choices={"p,a (phases of angle 1, then angle 2 ...)", "a,p (angles of phase 1, then phase 2 ...)"}, persistKey="simsoftcond.reconstruct.frameorder") frameorder
+#@ String (visibility=MESSAGE, value="<html><b>sim-softcond</b>: 2D-SIM reconstruction of the open raw stack (3 angles x 3 phases).<br>Pick the model of the structure you imaged: a model for another structure can invent or remove structure.<br>Guide and how to cite: github.com/velluu/sim-softcond</html>", required=false, persist=false) header
+#@ String (label="Model", choices={"F-actin", "Microtubules", "CCPs", "ER", "F-actin (paper version)", "Microtubules (paper version)", "CCPs (paper version)", "ER (paper version)", "From file..."}, persistKey="simsoftcond.reconstruct.model") model
+#@ String (label="Frame order (fastest first)", choices={"p,a (phases fastest: fairSIM default, OMX)", "a,p (angles fastest)"}, persistKey="simsoftcond.reconstruct.frameorder") frameorder
 #@ String (label="Show", choices={"result only", "result and widefield", "result, widefield, Wiener and diagnostic maps"}, persistKey="simsoftcond.reconstruct.show") show
 #@ String (visibility=MESSAGE, value="<html><b>Advanced options</b></html>", required=false, persist=false) advanced
 #@ File (label="Model file (.pt, for From file...)", style="file", required=false, persistKey="simsoftcond.reconstruct.modelfile") modelfile
-#@ Double (label="Raw pixel size at the sample, nm (0 = from the image)", value=0, persistKey="simsoftcond.reconstruct.pixel_nm") pixel_nm
-#@ Double (label="Objective NA (0 = from the model)", value=0, persistKey="simsoftcond.reconstruct.na") na
-#@ Double (label="Emission wavelength, nm (0 = from the model)", value=0, persistKey="simsoftcond.reconstruct.wavelength_nm") wavelength_nm
+#@ Double (label="Raw pixel size at the sample, nm (0 = from the image)", value=0, persist=false) pixel_nm
+#@ Double (label="Objective NA (0 = from the model)", value=0, persist=false) na
+#@ Double (label="Emission wavelength, nm (0 = from the model)", value=0, persist=false) wavelength_nm
 #@ String (label="Parameter estimation", choices={"every acquisition", "once, reuse for the time-lapse", "load file"}, persistKey="simsoftcond.reconstruct.calmode") calmode
-#@ File (label="Parameter file (load file only, a saved _calibration.json)", style="file", required=false, persistKey="simsoftcond.reconstruct.calfile") calfile
-#@ Integer (label="Test-time averages (1 to 8, 1 = fastest)", value=8, min=1, max=8, persistKey="simsoftcond.reconstruct.tta") tta
+#@ File (label="Parameter file (load file only, a saved calibration_saved.json)", style="file", required=false, persistKey="simsoftcond.reconstruct.calfile") calfile
+#@ Integer (label="Flip and rotation averages (1 to 8, 1 = fastest)", value=8, min=1, max=8, persistKey="simsoftcond.reconstruct.tta") tta
 #@ File (label="Output folder (empty = temporary folder)", style="directory", required=false, persistKey="simsoftcond.reconstruct.outdir") outdir
 // set by the installer, not shown. input: a raw stack file read instead of the active image (headless, batch)
 #@ String (visibility=INVISIBLE, value="", required=false, persist=false) input
@@ -49,12 +55,15 @@ pixel_um = pixel_nm / 1000;
 if (input != "" && File.exists(input)) open(input);
 if (nImages == 0) exit("Open the raw SIM stack first (9 frames per acquisition).");
 src = getTitle();
-if (nSlices % 15 == 0) print("SIM_SoftCond: WARNING " + nSlices + " frames is also a multiple of 15. sim-softcond reconstructs 2D-SIM with 3 angles x 3 phases. A 3D-SIM or 5-phase stack (15 frames per plane) is not supported and would be cut into wrong groups of 9.");
+srcid = getImageID();
+nframes = nSlices;
+Stack.getDimensions(sw, sh, nch, nz, nt);
+if (nch > 1 && nch != 9) exit("This image has " + nch + " channels. Reconstruct one colour at a time: Image > Color > Split Channels,\nthen run SIM SoftCond Reconstruct on each channel with its emission wavelength (Advanced options).");
 if (nSlices % 9 != 0) exit("The image has " + nSlices + " frames (slices x channels x time points), not a multiple of 9.\nsim-softcond needs 9 raw frames per acquisition: 3 angles x 3 phases.");
 
 // optics: the weights file's values, the image's pixel size, then the dialog's overrides
 // FIJI exec() returns stdout only, so every call also writes its error message to a file of its own
-infoerr = getDirectory("temp") + "simsoftcond_info_error_" + getTime() + ".txt";
+infoerr = getDirectory("temp") + "simsoftcond_info_error_" + d2s(getTime(), 0) + ".txt";
 info = exec(exe, "info", weights, "--error-file", infoerr);
 if (File.exists(infoerr)) { info = info + notIn(File.openAsString(infoerr), info); dummy = File.delete(infoerr); }
 if (indexOf(info, "Cannot run program") >= 0)
@@ -71,17 +80,31 @@ else print("SIM_SoftCond: WARNING the image has no pixel size (Image > Propertie
 use_na = w_na; if (na > 0) use_na = na;
 use_wl = w_wl; if (wavelength_nm > 0) use_wl = wavelength_nm / 1000;
 if (abs(px - w_px) / w_px > 0.05)
-    print("SIM_SoftCond: WARNING pixel size " + d2s(px, 5) + " um (" + px_from + ") differs from the training " + w_px + " um by " + d2s(100 * abs(px - w_px) / w_px, 1) + " %");
-print("SIM_SoftCond: pixel " + d2s(px, 5) + " um (" + px_from + "), NA " + use_na + ", wavelength " + d2s(1000 * use_wl, 1) + " nm, calibration: " + calmode);
+    print("SIM_SoftCond: pixel size " + d2s(px, 5) + " um differs from the model's " + w_px + " um: the frames are resampled to " + w_px + " um for the network and the result back");
+print("SIM_SoftCond: pixel " + d2s(px, 5) + " um (" + px_from + "), NA " + use_na + ", wavelength " + d2s(1000 * use_wl, 1) + " nm, parameter estimation: " + calmode);
 
-if (outdir == "" || !File.isDirectory(outdir)) {
-    work = getDirectory("temp") + "simsoftcond_" + getTime() + File.separator;
+// SciJava turns an empty folder field into the working directory (audit 2026-12-08), which is not what "empty" means
+cwd = call("java.lang.System.getProperty", "user.dir");
+usetemp = false;
+if (outdir == "") usetemp = true;
+else if (!File.isDirectory(outdir)) usetemp = true;
+else {
+    od = replace(outdir, "\\\\", "/"); cw = replace(cwd, "\\\\", "/");
+    if (endsWith(od, "/")) od = substring(od, 0, lengthOf(od) - 1);
+    if (endsWith(cw, "/")) cw = substring(cw, 0, lengthOf(cw) - 1);
+    if (od == cw) usetemp = true;
+}
+if (usetemp) {
+    work = getDirectory("temp") + "simsoftcond_" + d2s(getTime(), 0) + File.separator;
     File.makeDirectory(work);
 } else {
     work = outdir + File.separator;
 }
 // a name of its own, so a raw.tif of the user's in the output folder is never overwritten
-rawfile = work + "simsoftcond_input_" + getTime() + ".tif";
+rawfile = work + "simsoftcond_input_" + d2s(getTime(), 0) + ".tif";
+// the whole frame always: the pattern estimation needs full frames, a selection on the image is ignored
+had_roi = selectionType() != -1;
+if (had_roi) { run("Select None"); print("SIM_SoftCond: the selection on " + src + " is ignored, the whole frame is reconstructed (crop the result instead)"); }
 run("Duplicate...", "title=simsoftcond_raw duplicate");
 if (Stack.isHyperstack || is("composite")) run("Hyperstack to Stack");   // channels, slices, frames in one plain stack (C fastest)
 saveAs("Tiff", rawfile);
@@ -92,6 +115,7 @@ if (show != "result only") {
 }
 selectWindow(File.getName(rawfile));
 close();
+if (had_roi) { selectImage(srcid); run("Restore Selection"); }
 
 // results named after the image, so several cells can share one output folder
 stem = src;
@@ -103,17 +127,19 @@ if (File.exists(prefix + "_error.txt")) dummy = File.delete(prefix + "_error.txt
 if (File.exists(prefix + "_sr.tif")) dummy = File.delete(prefix + "_sr.tif");
 showStatus("sim-softcond: reconstructing " + src + " ...");
 a_px = d2s(px, 7); a_na = d2s(use_na, 4); a_wl = d2s(use_wl, 6);
+// without the maps the tool skips them; with them it gets its own default again (exec() takes a fixed list of arguments)
+dflag = "--no-diagnostics"; if (diag) dflag = "--gpu-wiener=auto";
 if (calmode == "load file") {
-    if (calfile == "" || !File.exists(calfile)) exit("Choose the calibration file to load.");
+    if (calfile == "" || !File.exists(calfile)) exit("Choose the parameter file to load (Advanced options).");
     msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
-               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, "--load-calibration", calfile);
+               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, "--load-calibration", calfile);
 } else if (calmode == "once, reuse for the time-lapse") {
     msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
-               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, "--reuse-calibration",
+               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, "--reuse-calibration",
                "--save-calibration", work + "calibration_saved.json");
 } else {
     msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
-               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl);
+               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag);
 }
 dummy = File.delete(rawfile);                      // the temporary copy of the raw stack
 // the tool writes _sr.tif only when the whole run succeeded, and _error.txt when it failed. With --error-file its
@@ -131,10 +157,12 @@ out = noWarnings(msg); if (out != "") print(out);  // the warnings are printed f
 warn = "";
 if (File.exists(prefix + "_warnings.txt")) warn = String.trim(File.openAsString(prefix + "_warnings.txt"));
 if (warn != "") {
-    print("SIM_SoftCond: CALIBRATION WARNINGS\n" + warn);
+    hint = "The Wiener image the network relies on may be wrong: check the frame order, pixel size, NA and wavelength. If the image is a crop, reconstruct the full frame and crop the result.";
+    if (nframes % 15 == 0) hint = hint + " If this is 3D-SIM or 5-phase data (15 frames per plane), it is not supported.";
+    print("SIM_SoftCond: WARNINGS\n" + warn + "\n" + hint);
     if (getInfo("java.awt.headless") != "true")
-        showMessage("sim-softcond calibration warnings", warn + "\n \nThe Wiener channel may be unreliable: check the frame order, pixel size, NA and wavelength. For a crop, reconstruct the full frame and crop the result.");
-} else print("SIM_SoftCond: calibration warnings: none");
+        showMessage("sim-softcond warnings", warn + "\n \n" + hint);
+} else print("SIM_SoftCond: warnings: none");
 
 if (show != "result only") {
     selectImage(wfid);
@@ -146,10 +174,11 @@ if (show != "result only") {
 open(prefix + "_sr.tif");
 rename(stem + "_SR");
 run("Enhance Contrast", "saturated=0.35");
+srid = getImageID();
 print("SIM_SoftCond: opened " + getTitle() + " " + getWidth() + "x" + getHeight() + "x" + nSlices + ", pixel " + d2s(imagePixelUm(), 5) + " um");
 if (diag) {
     names = newArray("wiener", "tta_std", "departure");
-    labels = newArray("Wiener", "TTA_spread", "departure");
+    labels = newArray("Wiener", "spread", "vs_Wiener");
     for (i = 0; i < names.length; i++) {
         if (!File.exists(prefix + "_" + names[i] + ".tif")) continue;
         open(prefix + "_" + names[i] + ".tif");
@@ -157,7 +186,8 @@ if (diag) {
         run("Enhance Contrast", "saturated=0.35");
     }
 }
-print("SIM_SoftCond: done, calibration report " + prefix + "_calibration.json");
+selectImage(srid);                                 // the result is the active image after the command
+print("SIM_SoftCond: done, report " + prefix + "_calibration.json");
 
 function imagePixelUm() {
     getPixelSize(unit, pw, ph);
@@ -198,8 +228,8 @@ function modelPath(m, file, deflt) {
         if (file == "" || !File.exists(file)) exit("Choose the model file (.pt) under Advanced options, or pick a model by name.");
         return file;
     }
-    robust = endsWith(m, " (robust)");
-    name = m; if (robust) name = substring(m, 0, lengthOf(m) - 9);
+    robust = !endsWith(m, " (paper version)");
+    name = m; if (!robust) name = substring(m, 0, lengthOf(m) - 16);
     f = "biosr-" + name + "-unet-w2-b16";
     if (robust) f = f + "-robust";
     dir = File.getParent(deflt);

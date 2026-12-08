@@ -41,15 +41,31 @@ The installer downloads Python and PyTorch (the CUDA build on a PC with an NVIDI
 
 ## Use it in FIJI
 
-It works like FIJI's other deep-learning plugins (StarDist, CSBDeep, DeepImageJ): it runs on the open image and you pick the model by name.
+The dialog follows FIJI's deep-learning plugins (StarDist, CSBDeep): it runs on the open image, the model is picked by name and the rarely needed settings sit under Advanced options. Frame order and parameter estimation use fairSIM's names. Unlike those plugins it is installed with its own installer, not from a FIJI update site.
 
-1. Restart FIJI after the install and open a raw SIM stack: 9 frames per acquisition (3 angles x 3 phases), or T x 9 frames for a time-lapse. A 9-channel hyperstack works too.
-2. Choose **Plugins > SIM SoftCond > SIM SoftCond Reconstruct**, pick the model of the structure you imaged and the frame order (`p,a` = the phases of angle 1, then angle 2, the fairSIM notation).
+1. Restart FIJI after the install and open a raw SIM stack: 9 frames per acquisition (3 angles x 3 phases), or T x 9 frames for a time-lapse. A 9-channel hyperstack works too. The whole frame is always used: the pattern estimation needs full frames.
+2. Choose **Plugins > SIM SoftCond > SIM SoftCond Reconstruct**, pick the model of the structure you imaged and the frame order (`p,a` = phases fastest, fairSIM's default and the OMX order).
 3. FIJI opens `<image>_SR` with its pixel size set. Under **Show** you can also open the widefield image, the Wiener SIM image and two diagnostic maps. Pixel size, NA, wavelength, parameter estimation and the output folder are under **Advanced options**.
 
 **Plugins > SIM SoftCond > SIM SoftCond Adapt to my microscope** fine-tunes a model with 2 to 10 fields that have a high-signal reference ([guide](docs/guide.md#adapting-to-your-microscope)).
 
-For batch work both commands run from a macro or headless on a file, see the [guide](docs/guide.md#fiji).
+Both commands can be recorded with Plugins > Macros > Record... and looped over files:
+
+```
+run("SIM SoftCond Reconstruct", "model=F-actin frameorder=[p,a (phases fastest: fairSIM default, OMX)] show=[result only] pixel_nm=0 na=0 wavelength_nm=0 calmode=[every acquisition] tta=8");
+```
+
+Headless use is in the [guide](docs/guide.md#fiji).
+
+## What it is tested on, and where it stops
+
+- **Tested on:** BioSR (TIRF-SIM and GI-SIM, 2D, 3 angles x 3 phases, 62.6 nm camera pixels, 488 nm excitation), four structures, cells held out from training. A second dataset (BioTISR) and W2S in the paper.
+- **The structure must match the model.** A model applied to another structure can invent or remove structure without any warning: the CCPs model on microtubules drew the filaments as chains of beads, worse than the widefield image. For structures other than the four, use **Adapt to my microscope** with a few reference fields, and compare with a classical reconstruction.
+- **Other pixel sizes** (for example 80 nm on an OMX) are resampled to the 62.6 nm the models were trained on, and the result back to twice your sampling (on BioSR resampled to 80 nm this recovered 1.2 to 4.2 dB over running at the camera grid).
+- **Not supported yet:** 3D-SIM and 5-phase data, and patterns coarser than about 0.75 of the detection cut-off (for example some chip-based TIRF-SIM): the pattern is then not found and a warning says so.
+- **Intensities:** each acquisition is scaled to 0 to 1 on its own, so the result is not for photometry across a time-lapse.
+- **Memory:** the 2 MB models need about 5 GB of RAM for a 2048 x 2048 frame. The optional 31.4M models need about 34 GB for that frame.
+- **Not yet compared** on the same data with fairSIM, HiFi-SIM or commercial reconstruction software.
 
 ## Use it from the command line
 
@@ -82,7 +98,7 @@ The illumination pattern (angles, period, phases) is measured from the raw frame
 |---|---|
 | `_sr.tif` | the reconstruction at twice the raw sampling, with its pixel size in µm |
 | `_wiener.tif` | the Wiener SIM image the network is conditioned on |
-| `_tta_std.tif`, `_departure.tif` | diagnostic maps: the spread over flips and rotations, and where the result departs from the Wiener image ([what they show](docs/guide.md#outputs)) |
+| `_tta_std.tif`, `_departure.tif` | diagnostic maps (`<image>_spread` and `<image>_vs_Wiener` in FIJI): the spread over flips and rotations, and where the result differs from the Wiener image ([what they show](docs/guide.md#outputs)). They do not catch a model used on the wrong structure |
 | `_calibration.json` | the measured pattern (angles, period, phases, modulation) and the settings used |
 | `_warnings.txt` | every warning of the run, empty when there are none |
 
@@ -90,11 +106,13 @@ The illumination pattern (angles, period, phases) is measured from the raw frame
 
 | short name | network | use |
 |---|---|---|
-| `<structure>-b16-robust` | U-Net, 0.49M parameters, 2 MB | recommended |
-| `<structure>-b16` | U-Net, 0.49M parameters, 2 MB | the published model, the starting point for calibration |
-| `<structure>` | U-Net, 31.4M parameters, 126 MB | from the release page |
+| in FIJI | on the command line | network | use |
+|---|---|---|---|
+| `F-actin` ... | `<structure>-b16-robust` | U-Net, 0.49M parameters, 2 MB | recommended, trained to tolerate a poor pattern fit |
+| `F-actin (paper version)` ... | `<structure>-b16` | U-Net, 0.49M parameters, 2 MB | the model of the paper, the starting point for Adapt to my microscope |
+| From file... | `<structure>` | U-Net, 31.4M parameters, 126 MB | from the release page, needs much more memory |
 
-`<structure>` is `CCPs`, `Microtubules`, `F-actin` or `ER`, trained on BioSR. Use the weights of the structure you imaged.
+`<structure>` is `CCPs`, `Microtubules`, `F-actin` or `ER`, trained on BioSR. Use the model of the structure you imaged.
 
 ## Requirements
 

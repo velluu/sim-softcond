@@ -154,7 +154,9 @@ def test_the_pixel_size_stored_in_the_tiff_is_used(tmp_path):
     with tifffile.TiffFile(o + "_sr.tif") as t:
         num, den = t.pages[0].tags["XResolution"].value
     assert den / num == pytest.approx(0.036, rel=1e-4)
-    assert "pixel size 0.072 um differs from the training" in open(o + "_warnings.txt").read()   # 15 % > 5 %
+    # 15 % > 5 %: since 0.6.0 the frames are resampled to the training sampling instead of a warning
+    assert c["network_pixel_size_um"] == pytest.approx(0.0626, rel=0.01)
+    assert "differs from the training" not in open(o + "_warnings.txt").read()
 
 
 def test_a_tiff_pixel_size_and_a_different_option_warn(tmp_path):
@@ -325,7 +327,7 @@ def test_a_path_outside_the_console_encoding_still_succeeds(tmp_path):
     d = tmp_path / "Łódź μm 显微镜"
     d.mkdir()
     r = subprocess.run([sys.executable, "-m", "simsoftcond.cli", "recon", f, "-w", w, "-o", str(d / "cell"),
-                        "--tta", "1", "--device", "cpu", "--no-diagnostics", "--pixel-size", "0.08"],
+                        "--tta", "1", "--device", "cpu", "--no-diagnostics", "--pixel-size", "0.08", "--no-resample"],
                        capture_output=True, timeout=600,
                        env=dict(os.environ, PYTHONIOENCODING="cp1252",
                                 PYTHONPATH=SRC + os.pathsep + os.environ.get("PYTHONPATH", "")))

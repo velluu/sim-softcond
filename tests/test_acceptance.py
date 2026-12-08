@@ -245,10 +245,40 @@ def test_every_warning_reaches_the_warnings_file(tmp_path):
                      "--save-calibration", cal]) == 0
     o = str(tmp_path / "b")
     assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--pixel-size", "0.08",
-                     "--load-calibration", cal]) == 0
+                     "--load-calibration", cal, "--no-resample"]) == 0
     text = open(o + "_warnings.txt").read()
     assert "pixel size 0.08 um differs" in text and "was made with pixel_size_um" in text
     assert json.load(open(o + "_calibration.json"))["warnings"] == text.strip().splitlines()
+
+
+# 0.6.0: the two audits of 2026-12-08
+
+def test_another_pixel_size_is_resampled_to_the_training_grid_and_back(tmp_path, capsys):
+    w, f = _weights(tmp_path), _raw(tmp_path, n=1, size=128)
+    o = str(tmp_path / "r")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--pixel-size", "0.08"]) == 0
+    assert "resampled to" in capsys.readouterr().out
+    rep = json.load(open(o + "_calibration.json"))
+    assert rep["pixel_size_recorded_um"] == 0.08 and rep["physics"]["pixel_size_um"] == 0.08
+    assert abs(rep["network_pixel_size_um"] - 0.0626) / 0.0626 < 0.01        # 128 px at 80 nm -> 164 px at 62.4 nm
+    assert not any("differs from the training data" in x for x in rep["warnings"])
+    h, w = tifffile.imread(f).shape[-2:]
+    sr = tifffile.imread(o + "_sr.tif")
+    assert sr.shape == (2 * h, 2 * w) and 0 <= sr.min() and sr.max() <= 1
+
+
+def test_the_float_step_grid_no_longer_crashes(tmp_path):
+    # 502 px at 58 nm gave 503 grid points and "operands could not be broadcast" in the phase estimation
+    from simsoftcond.physics import wiener_sim
+    raw = np.asarray(tifffile.imread(_raw(tmp_path, n=1, size=128)), np.float32)
+    big = np.zeros((9, 502, 502), np.float32)
+    big[:, :raw.shape[-2], :raw.shape[-1]] = raw.reshape(9, *raw.shape[-2:])
+    big += 100
+    for px in (0.058, 0.069):
+        try:
+            wiener_sim(big, pixel_size_um=px)
+        except ValueError as e:                    # no pattern in this padded frame is fine, a broadcast error is not
+            assert "broadcast" not in str(e), str(e)
 
 
 # 0.4.2: the second acceptance round
