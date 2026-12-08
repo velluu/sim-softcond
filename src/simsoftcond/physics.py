@@ -147,13 +147,16 @@ def _new_processor(pixel_size_um, na, n_immersion, wavelength_um, angles, phases
 
 
 def calibrated_processor(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersion=TRAIN_N,
-                         wavelength_um=TRAIN_LAM_UM, angles=TRAIN_ANGLES, phases=TRAIN_PHASES, state=None):
+                         wavelength_um=TRAIN_LAM_UM, angles=TRAIN_ANGLES, phases=TRAIN_PHASES, state=None,
+                         refit_phases=False):
     """A calibrated Wiener processor for `stack` (normalised, (angles*phases, H, W)).
 
     state None: carrier, phases and modulation are estimated from `stack` (what wiener_sim does).
     state = calibration_state(...) of an earlier acquisition: those values are reused. The vendored
     calibration code still runs and builds every filter itself, with its three estimators replaced by
-    the saved values, so a reused calibration gives the same Wiener filters as the acquisition it came from."""
+    the saved values, so a reused calibration gives the same Wiener filters as the acquisition it came from.
+    refit_phases (with a state): the carrier vectors and modulation are reused, the phases (each frame's and the
+    pattern's) are measured on `stack` (a pattern whose phase drifts between acquisitions, audit 2026-12-08)."""
     stack = np.ascontiguousarray(stack, dtype=np.float32)
     if stack.ndim != 3 or stack.shape[0] != angles * phases:
         raise ValueError(f"expected ({angles * phases}, H, W), got {stack.shape}")
@@ -172,16 +175,22 @@ def calibrated_processor(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersio
             n["c"] += 1
             return kx[i], ky[i]
 
+        real_refine = p._refineCarrier
+
         def refine(*_a, **_k):
             i = n["r"] % nb
             n["r"] += 1
+            if refit_phases:                       # this acquisition's pattern phase at the saved carrier
+                return kx[i], ky[i], real_refine(*_a, **_k)[2], am[i]
             return kx[i], ky[i], ph0[i], am[i]
 
         def find_phase(*_a, **_k):
             i = n["f"] % nb
             n["f"] += 1
             return phi[i].copy(), None
-        p._coarseFindCarrier, p._refineCarrier, p.find_phase = coarse, refine, find_phase
+        p._coarseFindCarrier, p._refineCarrier = coarse, refine
+        if not refit_phases:
+            p.find_phase = find_phase
     # the vendored code warns (divide by zero, invalid sqrt) on frames it cannot calibrate: the result is checked
     # (calibration_warnings, the finite Wiener check), so the console keeps one line per problem
     with contextlib.redirect_stdout(io.StringIO()), warnings.catch_warnings(), np.errstate(all="ignore"):
@@ -191,7 +200,7 @@ def calibrated_processor(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersio
         except IndexError as e:                    # the vendored refinement stepped off its frequency grid
             raise ValueError("the Wiener calibration found no illumination pattern inside the sampled frequencies "
                              "(check the pixel size, NA, wavelength and frame order)") from e
-    if n is not None and n != {"c": nb, "r": 2 * nb, "f": nb}:
+    if n is not None and n != {"c": nb, "r": 2 * nb, "f": 0 if refit_phases else nb}:
         # The saved values are handed out by call order. The vendored _calibrate (usePhases) asks for the coarse
         # carrier and the phases once per band and refines twice per band. Any other count means they went to
         # the wrong bands, so stop instead of returning wrong filters.
@@ -595,3 +604,26 @@ def fourier_resize(a, shape):
     G[..., dy:dy + h, dx:dx + w] = F[..., sy:sy + h, sx:sx + w]
     out = sfft.ifft2(sfft.ifftshift(G, axes=(-2, -1)), axes=(-2, -1)).real * (H2 * W2) / (H * W)
     return out.astype(np.float32)
+
+
+def phase_drift_deg(p, stack):
+    """How far the pattern phases of this acquisition (normalised, (frames, H, W)) moved from those of the reused
+    calibration p, in degrees: for each angle, the mean circular difference over that angle's own frames; the largest
+    angle is returned. None when p has no phases."""
+    phi = getattr(p, "phi", None)
+    if phi is None:
+        return None
+    phi = np.asarray(phi, dtype=np.float64)
+    nb = phi.shape[0]
+    stack = np.ascontiguousarray(stack, dtype=np.float32)
+    worst = 0.0
+    with contextlib.redirect_stdout(io.StringIO()), warnings.catch_warnings(), np.errstate(all="ignore"):
+        warnings.simplefilter("ignore", RuntimeWarning)
+        for i in range(nb):
+            ph, _ = type(p).find_phase(p, p.kx[i], p.ky[i], stack)   # the real estimator, not a reused value
+            ph = np.asarray(ph, dtype=np.float64).ravel()
+            k = ph.size // nb if ph.size > nb and ph.size % nb == 0 else ph.size
+            own = slice(i * k, (i + 1) * k) if ph.size > nb else slice(None)
+            d = np.angle(np.exp(1j * (ph[own] - phi[i].ravel()[own])))
+            worst = max(worst, float(np.degrees(np.abs(np.angle(np.mean(np.exp(1j * d)))))))
+    return worst

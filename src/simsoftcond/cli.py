@@ -52,6 +52,7 @@ def _acquisition_index(s, n):
 
 
 SATURATED_FRACTION = 1e-4
+PHASE_DRIFT_WARN_DEG = 45.0       # BioSR without drift: under 32 deg from signal level 2 up (r128)
 SHIPPED_WEIGHTS = re.compile(r"biosr-(CCPs|Microtubules|F-actin|ER)-unet-w2(-b16)?(-robust)?\.pt")
 
 
@@ -109,7 +110,8 @@ def cmd_recon(a):
     from .infer import reconstruct
     from .io import open_tiff_series, read_any, read_pixel_size, split_acquisitions
     from .model import load_weights
-    from .physics import calibrate_series, check_frame_shape, fourier_resize, merge_physics, processor_from_state
+    from .physics import (calibrate_series, calibrated_processor, check_frame_shape, fourier_resize, merge_physics,
+                          normalize, phase_drift_deg, processor_from_state, processor_kwargs)
     dev = _device(a.device)
     if a.calibrate_on != "brightest" and (a.load_calibration or not (a.reuse_calibration or a.save_calibration)):
         raise UserError("--calibrate-on needs --reuse-calibration or --save-calibration and cannot go with "
@@ -209,8 +211,11 @@ def cmd_recon(a):
         phys = merge_physics(phys, override)
         print(f"pixel size {px:.5g} um: the frames are resampled to {px_net:.5g} um ({h}x{w} -> {resample_to[0]}x"
               f"{resample_to[1]}), the sampling the network was trained on, and the result back to {px / 2:.5g} um")
-    proc, cal_mode = None, "every acquisition calibrated on its own frames"
+    proc, cal_mode, state = None, "every acquisition calibrated on its own frames", None
     check_frame_shape(acqs.shape[1:], phys["angles"] * phys["phases"])
+    if a.refit_phases and not (a.reuse_calibration or a.load_calibration):
+        raise UserError("--refit-phases needs --reuse-calibration or --load-calibration (without them every acquisition "
+                        "is calibrated on its own frames anyway)")
     if a.load_calibration:
         state = _read_calibration(a.load_calibration)
         proc = processor_from_state(state, acqs, phys)            # checks the file, needs one usable acquisition
@@ -229,6 +234,8 @@ def cmd_recon(a):
         cal_mode = f"calibrated once on acquisition {k + 1}, reused for all {len(acqs)}"
         if not a.reuse_calibration:
             proc, cal_mode = None, "every acquisition calibrated on its own frames"
+    if proc is not None and a.refit_phases:
+        cal_mode += ", phases measured on every acquisition"
     if proc is None and str(dev).startswith("cuda") and a.gpu_calibration in ("auto", "on"):
         cal_mode += ", on the GPU"
     # Results are written under .partial names while the run goes (each acquisition as soon as it is done, low
@@ -258,8 +265,24 @@ def cmd_recon(a):
             t1 = time.time()
             if saturated[i]:
                 warn(saturated[i])
+            cal_i = proc
+            if proc is not None and np.isfinite(st).all() and st.max() > st.min():
+                stn = normalize(st).astype(np.float32)
+                if a.refit_phases:                 # the saved carrier and modulation, this acquisition's phases
+                    try:
+                        cal_i = calibrated_processor(stn, state=state, refit_phases=True, **processor_kwargs(phys))
+                        cal_i._softcond_strength_ref = getattr(proc, "_softcond_strength_ref", None)
+                        cal_i._softcond_report = getattr(proc, "_softcond_report", None)
+                    except ValueError:
+                        cal_i = proc
+                else:
+                    # measured on BioSR without drift: under 32 deg from signal level 2 up (r128, 2026-12-08)
+                    drift = phase_drift_deg(proc, stn)
+                    if drift is not None and drift > PHASE_DRIFT_WARN_DEG:
+                        warn(f"acquisition {i + 1}: the pattern phase moved {drift:.0f} deg from the calibration "
+                             "acquisition, so the reused phases are off: use --refit-phases")
             try:
-                r = reconstruct(st, model, meta, tta=a.tta, device=dev, physics=override, calibration=proc,
+                r = reconstruct(st, model, meta, tta=a.tta, device=dev, physics=override, calibration=cal_i,
                                 gpu_wiener={"auto": "auto", "on": True, "off": False}[a.gpu_wiener],
                                 diagnostics=not a.no_diagnostics, gpu_calibration=a.gpu_calibration)
             except ValueError as e:                        # blank, NaN, uncalibratable or a non-finite Wiener image
@@ -594,6 +617,9 @@ def _main(argv):
     r.add_argument("--na", type=float, help="objective NA for the Wiener step (default: training value)")
     r.add_argument("--no-diagnostics", action="store_true",
                    help="skip the three diagnostic maps (the reconstruction, calibration report and warnings are written)")
+    r.add_argument("--refit-phases", action="store_true",
+                   help="with a reused or loaded calibration: keep its pattern direction, period and modulation, measure "
+                        "the phases on every acquisition (for a pattern whose phase drifts; reuse warns above 45 deg)")
     r.add_argument("--no-resample", action="store_true",
                    help="run the network on the raw grid even when the pixel size differs from the training data by "
                         "more than 5 %% (by default the frames are Fourier-resampled to the training sampling and the "

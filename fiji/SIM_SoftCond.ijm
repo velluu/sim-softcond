@@ -33,7 +33,7 @@
 #@ String (label="Show", choices={"result only", "result and widefield", "result, widefield, Wiener and diagnostic maps", "all of these and power spectra"}, persistKey="simsoftcond.reconstruct.show") show
 #@ String (visibility=MESSAGE, value="<html><b>Advanced options</b></html>", required=false, persist=false) advanced
 #@ File (label="Model file (.pt, for From file...)", style="file", required=false, persistKey="simsoftcond.reconstruct.modelfile") modelfile
-#@ String (label="Parameter estimation", choices={"every acquisition", "once, reuse for the time-lapse", "load file"}, persistKey="simsoftcond.reconstruct.calmode") calmode
+#@ String (label="Parameter estimation", choices={"every acquisition", "once, reuse for the time-lapse", "once for the pattern, phases every acquisition", "load file"}, persistKey="simsoftcond.reconstruct.calmode") calmode
 #@ File (label="Parameter file (load file only, a saved calibration_saved.json)", style="file", required=false, persistKey="simsoftcond.reconstruct.calfile") calfile
 #@ Integer (label="Flip and rotation averages (1 to 8, 1 = fastest)", value=8, min=1, max=8, persistKey="simsoftcond.reconstruct.tta") tta
 #@ File (label="Output folder (empty = temporary folder)", style="directory", required=false, persistKey="simsoftcond.reconstruct.outdir") outdir
@@ -140,6 +140,10 @@ if (calmode == "load file") {
     if (calfile == "" || !File.exists(calfile)) exit("Choose the parameter file to load (Advanced options).");
     msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
                "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, "--load-calibration", calfile);
+} else if (calmode == "once for the pattern, phases every acquisition") {
+    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
+               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, "--reuse-calibration", "--refit-phases",
+               "--save-calibration", work + "calibration_saved.json");
 } else if (calmode == "once, reuse for the time-lapse") {
     msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
                "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, "--reuse-calibration",
@@ -257,6 +261,7 @@ function uiWords(t) {
     t = replace(t, "--wavelength", "Emission wavelength");
     t = replace(t, "--na", "Objective NA");
     t = replace(t, "--order", "Frame order");
+    t = replace(t, "use --refit-phases", "use Parameter estimation: once for the pattern, phases every acquisition");
     t = replace(t, "--reuse-calibration", "Parameter estimation: once, reuse for the time-lapse");
     t = replace(t, "--load-calibration", "Parameter estimation: load file");
     t = replace(t, "the Wiener calibration", "the parameter estimation");

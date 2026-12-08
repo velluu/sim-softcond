@@ -389,3 +389,45 @@ def test_the_reference_of_another_field_is_refused(tmp_path, capsys):
     assert cli.main(["calibrate", d, "-w", w, "-o", str(tmp_path / "m.pt"), "--steps", "1", "--device", "cpu"]) == 2
     err = capsys.readouterr().err
     assert _one_line(err) and "does not look like the same field" in err
+
+
+# 0.6.0: a pattern whose phase drifts between acquisitions (Fable audit 2026-12-08, measured in r128)
+
+def _drifting(tmp_path, n=3):
+    obj = make_object(128, seed=5)
+    acqs = [np.asarray(simulate_sim(obj, seed=70 + t)[0], np.float32) for t in range(n)]   # new phases each seed
+    f = str(tmp_path / "drift.tif")
+    tifffile.imwrite(f, np.concatenate(acqs, 0))
+    return f
+
+
+def test_a_drifting_phase_is_warned_in_reuse_and_refit_removes_it(tmp_path, capsys):
+    w, f = _weights(tmp_path), _drifting(tmp_path)
+    o = str(tmp_path / "r")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--reuse-calibration",
+                     "--calibrate-on", "1", "--pixel-size", "0.0626"]) == 0
+    assert "the pattern phase moved" in open(o + "_warnings.txt").read()
+    o2 = str(tmp_path / "f")
+    assert cli.main(["recon", f, "-w", w, "-o", o2, "--tta", "1", "--device", "cpu", "--reuse-calibration",
+                     "--calibrate-on", "1", "--refit-phases", "--pixel-size", "0.0626"]) == 0
+    assert "the pattern phase moved" not in open(o2 + "_warnings.txt").read()
+    assert "phases measured on every acquisition" in json.load(open(o2 + "_calibration.json"))["calibration_mode"]
+
+
+def test_refit_phases_alone_is_refused(tmp_path, capsys):
+    w, f = _weights(tmp_path), _raw(tmp_path, n=1, size=128)
+    assert cli.main(["recon", f, "-w", w, "-o", str(tmp_path / "o"), "--device", "cpu", "--refit-phases"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "--reuse-calibration" in err
+
+
+def test_refit_with_stable_phases_matches_reuse_closely(tmp_path):
+    # the same acquisition: refit measures the phases the calibration already holds
+    from simsoftcond.physics import calibrate_series, calibrated_processor, normalize, processor_kwargs, merge_physics, DEFAULT_PHYSICS
+    phys = merge_physics(DEFAULT_PHYSICS, None)
+    raw = np.asarray(tifffile.imread(_raw(tmp_path, n=1, size=128)), np.float32)
+    proc, state, _ = calibrate_series(raw, phys, on=0)
+    q = calibrated_processor(normalize(raw).astype(np.float32), state=state, refit_phases=True, **processor_kwargs(phys))
+    a = np.asarray(proc.reconstruct_rfftw(normalize(raw).astype(np.float32)))
+    b = np.asarray(q.reconstruct_rfftw(normalize(raw).astype(np.float32)))
+    assert np.corrcoef(a.ravel(), b.ravel())[0, 1] > 0.999
