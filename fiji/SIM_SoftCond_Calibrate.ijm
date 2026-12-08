@@ -85,8 +85,13 @@ showStatus("sim-softcond: adapting on " + nref + " field(s) ...");
 errfile = getDirectory("temp") + "simsoftcond_calibrate_error_" + d2s(getTime(), 0) + ".txt";
 before = "";
 if (File.exists(output)) before = File.dateLastModified(output);
-msg = exec(exe, "calibrate", pairs, "-w", weights, "-o", output, "--steps", "" + steps, "--error-file", errfile,
-           "--pixel-size", d2s(px, 7), "--na", d2s(use_na, 4), "--wavelength", d2s(use_wl, 6));
+msg = runEngine(newArray(exe, "calibrate", pairs, "-w", weights, "-o", output, "--steps", "" + steps, "--error-file", errfile,
+           "--pixel-size", d2s(px, 7), "--na", d2s(use_na, 4), "--wavelength", d2s(use_wl, 6), "--progress"), "sim-softcond: fine-tuning step");
+if (startsWith(msg, "__SIMSOFTCOND_CANCELLED__")) {
+    if (File.exists(errfile)) dummy = File.delete(errfile);
+    if (File.exists(output + ".partial")) dummy = File.delete(output + ".partial");
+    exit("Cancelled (Esc). No model was written.");
+}
 // success only if no error was written and the weights file is new (the tool renames it into place after checking it).
 // With --error-file the error also comes on stdout (the one stream exec() reads), so it is shown once
 if (File.exists(errfile)) {
@@ -132,6 +137,37 @@ function modelPath(m, file, deflt) {
     p = dir + File.separator + f + ".pt";
     if (deflt == "" || !File.exists(p)) exit("The weights of " + m + " are not installed (" + p + ").\nInstall sim-softcond again, or choose From file... under Advanced options.");
     return p;
+}
+
+// Runs sim-softcond and returns its output, as exec() does, but shows its progress lines in FIJI's progress bar and
+// stops it when Esc is pressed (ImageJ's way to abort), as CSBDeep's progress dialog does. exec() blocks without
+// either. The arguments go to the JavaScript (Nashorn, shipped with FIJI) through a Java system property, so paths
+// with any letters need no quoting. A cancelled run returns "__SIMSOFTCOND_CANCELLED__" first.
+function runEngine(args, label) {
+    joined = "";
+    for (i = 0; i < args.length; i++) { if (i > 0) joined = joined + fromCharCode(10); joined = joined + args[i]; }
+    dummy = call("java.lang.System.setProperty", "simsoftcond.args", joined);
+    js = "var IJ = Java.type('ij.IJ');"
+       + "var a = java.lang.System.getProperty('simsoftcond.args').split('\\n');"
+       + "var cmd = new java.util.ArrayList(); for (var i = 0; i < a.length; i++) cmd.add(a[i]);"
+       + "var pb = new java.lang.ProcessBuilder(cmd); pb.redirectErrorStream(true);"
+       + "pb.environment().put('PYTHONUNBUFFERED', '1'); pb.environment().put('PYTHONIOENCODING', 'utf-8');"
+       + "var p = pb.start();"
+       + "var r = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream(), 'UTF-8'));"
+       + "var out = new java.lang.StringBuilder(); var cancelled = false; IJ.resetEscape();"
+       + "function take(line) { if (line.startsWith('progress ')) { var f = line.substring(9).split('/');"
+       + "  IJ.showProgress(parseInt(f[0]), parseInt(f[1])); IJ.showStatus('" + label + " ' + f[0] + ' of ' + f[1] + ' (Esc to cancel)'); }"
+       + "  else { out.append(line).append('\\n'); } }"
+       + "while (true) {"
+       + "  while (r.ready()) { var line = r.readLine(); if (line == null) break; take(line); }"
+       + "  if (IJ.escapePressed()) { cancelled = true;"
+       + "    try { p.descendants().forEach(function(h) { h.destroyForcibly(); }); } catch (e) {}"
+       + "    p.destroyForcibly(); IJ.resetEscape(); break; }"
+       + "  if (!p.isAlive()) { var l2; while ((l2 = r.readLine()) != null) take(l2); break; }"
+       + "  java.lang.Thread.sleep(100); }"
+       + "IJ.showProgress(1.0);"
+       + "(cancelled ? '__SIMSOFTCOND_CANCELLED__\\n' : '') + out.toString();";
+    return eval("script", js);
 }
 
 // a path as written if it exists or has no %XX in it, else decoded from %XX (UTF-8)

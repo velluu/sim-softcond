@@ -264,6 +264,8 @@ def cmd_recon(a):
              "are not checked for a missing pattern. Save it again with this version")
     t0 = time.time()
     ok = False
+    if a.progress:
+        print(f"progress 0/{n_acq}", flush=True)
     try:
         for i, st in enumerate(acqs):
             t1 = time.time()
@@ -300,6 +302,8 @@ def cmd_recon(a):
                 for k in keys:
                     r[k] = np.clip(fourier_resize(r[k], (2 * h, 2 * w)), 0, 1 if k == "sr" else None)
             times.append(time.time() - t1)
+            if a.progress:
+                print(f"progress {i + 1}/{n_acq}", flush=True)
             for k in keys:
                 if n_acq == 1:
                     files[k][:] = r[k]
@@ -511,8 +515,13 @@ def cmd_calibrate(a):
         print(f"field {held} is held out to test the result (--use-all-fields trains on it too)")
     psnr0 = heldout_psnr(model, test, device=dev) if test else None
     fit0 = fit_loss(model, pairs, device=dev)
+    def step_log(s):                              # "calibrate step 50/1000 loss ..." every 50 steps
+        if a.verbose:
+            print(s)
+        if a.progress:
+            print("progress " + s.split()[2], flush=True)
     net, hist, _ = finetune(model, pairs, steps=a.steps, lr=a.lr, device=dev, seed=a.seed,
-                            log=(lambda s: print(s)) if a.verbose else None)
+                            log=step_log if (a.verbose or a.progress) else None)
     fit1 = fit_loss(net, pairs, device=dev)
     if test:
         psnr1 = heldout_psnr(net, test, device=dev)
@@ -659,6 +668,8 @@ def _main(argv):
                    help="the illumination pattern's period at the sample, in um (for example 0.46): the pattern is "
                         "searched within 15 %% of it. For patterns the default search cannot find (chip-based SIM, "
                         "fringes coarser than about 0.75 of the detection cut-off)")
+    r.add_argument("--progress", action="store_true",
+                   help="print 'progress I/N' after every acquisition (the FIJI command shows it as a progress bar)")
     r.add_argument("--refit-phases", action="store_true",
                    help="with a reused or loaded calibration: keep its pattern direction, period and modulation, measure "
                         "the phases on every acquisition (for a pattern whose phase drifts; reuse warns above 45 deg)")
@@ -686,6 +697,8 @@ def _main(argv):
     c.add_argument("--weights", "-w", required=True)
     c.add_argument("-o", "--output", required=True, help="new weights file (.pt)")
     c.add_argument("--steps", type=int, default=1000)
+    c.add_argument("--progress", action="store_true",
+                   help="print 'progress STEP/STEPS' every 50 steps (the FIJI command shows it as a progress bar)")
     c.add_argument("--use-all-fields", action="store_true",
                    help="train on every field (by default, with 3 or more fields, the last one is held out and the "
                         "result is tested on it)")

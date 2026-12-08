@@ -119,7 +119,7 @@ The illumination pattern (angles, period, phases) is measured from the raw frame
 ## Requirements
 
 - macOS on Apple Silicon, Linux (x86-64 or ARM64) or Windows. Intel Macs are not supported: PyTorch 2.4 and newer is not built for them.
-- An NVIDIA GPU is optional. A 512 x 512 acquisition takes about 35 ms on an H100, 68 ms on a laptop RTX 4060 and 1.2 to 1.6 s on a laptop CPU (Core Ultra 9 185H), after the first acquisition (0.49M network, one pass). With FIJI's default of 8 flip and rotation averages and the pattern estimation on the CPU, a 502 x 502 acquisition takes about 2.6 s on 8 CPU threads and a 2048 x 2048 one about 44 s (5 GB of RAM). FIJI prints an estimate before each run and is busy until it is done.
+- An NVIDIA GPU is optional. A 512 x 512 acquisition takes about 35 ms on an H100, 68 ms on a laptop RTX 4060 and 1.2 to 1.6 s on a laptop CPU (Core Ultra 9 185H), after the first acquisition (0.49M network, one pass). With FIJI's default of 8 flip and rotation averages and the pattern estimation on the CPU, a 502 x 502 acquisition takes about 2.6 s on 8 CPU threads and a 2048 x 2048 one about 44 s (5 GB of RAM). FIJI prints an estimate before each run and shows a progress bar; press Esc to cancel, as in other ImageJ commands.
 - Raw data: 2D-SIM with 3 angles x 3 phases, full camera frames ([why full frames](docs/guide.md#crops)).
 
 Every change is tested on Linux (Ubuntu), macOS (Apple Silicon) and Windows (Server 2025), and the installers are installed, used and removed on each.

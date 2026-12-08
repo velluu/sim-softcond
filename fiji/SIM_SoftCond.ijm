@@ -60,7 +60,8 @@ src = getTitle();
 srcid = getImageID();
 nframes = nSlices;
 Stack.getDimensions(sw, sh, nch, nz, nt);
-if (nch > 1 && nch != 9) exit("This image has " + nch + " channels. Reconstruct one colour at a time: Image > Color > Split Channels,\nthen run SIM SoftCond Reconstruct on each channel with its emission wavelength (Advanced options).");
+// a plain stack saved with every frame as a channel (C = 9 x T, no Z or T) is read as frames, not colours
+if (nch > 1 && nch != 9 && !(nch % 9 == 0 && nz == 1 && nt == 1)) exit("This image has " + nch + " channels. Reconstruct one colour at a time: Image > Color > Split Channels,\nthen run SIM SoftCond Reconstruct on each channel with its emission wavelength (Advanced options).");
 if (nSlices % 9 != 0) exit("The image has " + nSlices + " frames (slices x channels x time points), not a multiple of 9.\nsim-softcond needs 9 raw frames per acquisition: 3 angles x 3 phases.");
 
 // optics: the weights file's values, the image's pixel size, then the dialog's overrides
@@ -132,27 +133,29 @@ if (File.exists(prefix + "_sr.tif")) dummy = File.delete(prefix + "_sr.tif");
 // threads, scaling with the pixel count, plus a few seconds to start (audit 2026-12-08). A GPU is much faster.
 nacq = nframes / 9;
 est = 4 + nacq * 2.6 * (getWidth() * getHeight()) / (502 * 502) * (0.35 + 0.65 * tta / 8);
-print("SIM_SoftCond: reconstructing " + nacq + " acquisition(s) of " + getWidth() + " x " + getHeight() + ", about " + d2s(est, 0) + " s on a laptop CPU (FIJI is busy until it is done)");
+print("SIM_SoftCond: reconstructing " + nacq + " acquisition(s) of " + getWidth() + " x " + getHeight() + ", about " + d2s(est, 0) + " s on a laptop CPU (press Esc to cancel)");
 showStatus("sim-softcond: reconstructing " + src + ", about " + d2s(est, 0) + " s ...");
 a_px = d2s(px, 7); a_na = d2s(use_na, 4); a_wl = d2s(use_wl, 6);
 // without the maps the tool skips them; with them it gets its own default again (exec() takes a fixed list of arguments)
 dflag = "--no-diagnostics"; if (diag) dflag = "--gpu-wiener=auto";
 pflag = "--gpu-wiener=auto"; if (period_nm > 0) pflag = "--pattern-period=" + d2s(period_nm / 1000, 6);
+args = newArray(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta,
+                "--order", order, "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, pflag, "--progress");
 if (calmode == "load file") {
     if (calfile == "" || !File.exists(calfile)) exit("Choose the parameter file to load (Advanced options).");
-    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
-               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, pflag, "--load-calibration", calfile);
+    args = Array.concat(args, newArray("--load-calibration", calfile));
 } else if (calmode == "once for the pattern, phases every acquisition") {
-    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
-               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, pflag, "--reuse-calibration", "--refit-phases",
-               "--save-calibration", work + "calibration_saved.json");
+    args = Array.concat(args, newArray("--reuse-calibration", "--refit-phases", "--save-calibration", work + "calibration_saved.json"));
 } else if (calmode == "once, reuse for the time-lapse") {
-    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
-               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, pflag, "--reuse-calibration",
-               "--save-calibration", work + "calibration_saved.json");
-} else {
-    msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
-               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, pflag);
+    args = Array.concat(args, newArray("--reuse-calibration", "--save-calibration", work + "calibration_saved.json"));
+}
+msg = runEngine(args, "sim-softcond: acquisition");
+if (startsWith(msg, "__SIMSOFTCOND_CANCELLED__")) {
+    dummy = File.delete(rawfile);
+    list = getFileList(work);                      // what the stopped run left half written
+    for (i = 0; i < list.length; i++)
+        if (startsWith(list[i], stem + "_softcond") && indexOf(list[i], ".partial") > 0) dummy = File.delete(work + list[i]);
+    exit("Cancelled (Esc). Nothing was opened.");
 }
 dummy = File.delete(rawfile);                      // the temporary copy of the raw stack
 // the tool writes _sr.tif only when the whole run succeeded, and _error.txt when it failed. With --error-file its
@@ -255,6 +258,37 @@ function modelPath(m, file, deflt) {
     p = dir + File.separator + f + ".pt";
     if (deflt == "" || !File.exists(p)) exit("The weights of " + m + " are not installed (" + p + ").\nInstall sim-softcond again, or choose From file... under Advanced options.");
     return p;
+}
+
+// Runs sim-softcond and returns its output, as exec() does, but shows its progress lines in FIJI's progress bar and
+// stops it when Esc is pressed (ImageJ's way to abort), as CSBDeep's progress dialog does. exec() blocks without
+// either. The arguments go to the JavaScript (Nashorn, shipped with FIJI) through a Java system property, so paths
+// with any letters need no quoting. A cancelled run returns "__SIMSOFTCOND_CANCELLED__" first.
+function runEngine(args, label) {
+    joined = "";
+    for (i = 0; i < args.length; i++) { if (i > 0) joined = joined + fromCharCode(10); joined = joined + args[i]; }
+    dummy = call("java.lang.System.setProperty", "simsoftcond.args", joined);
+    js = "var IJ = Java.type('ij.IJ');"
+       + "var a = java.lang.System.getProperty('simsoftcond.args').split('\\n');"
+       + "var cmd = new java.util.ArrayList(); for (var i = 0; i < a.length; i++) cmd.add(a[i]);"
+       + "var pb = new java.lang.ProcessBuilder(cmd); pb.redirectErrorStream(true);"
+       + "pb.environment().put('PYTHONUNBUFFERED', '1'); pb.environment().put('PYTHONIOENCODING', 'utf-8');"
+       + "var p = pb.start();"
+       + "var r = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream(), 'UTF-8'));"
+       + "var out = new java.lang.StringBuilder(); var cancelled = false; IJ.resetEscape();"
+       + "function take(line) { if (line.startsWith('progress ')) { var f = line.substring(9).split('/');"
+       + "  IJ.showProgress(parseInt(f[0]), parseInt(f[1])); IJ.showStatus('" + label + " ' + f[0] + ' of ' + f[1] + ' (Esc to cancel)'); }"
+       + "  else { out.append(line).append('\\n'); } }"
+       + "while (true) {"
+       + "  while (r.ready()) { var line = r.readLine(); if (line == null) break; take(line); }"
+       + "  if (IJ.escapePressed()) { cancelled = true;"
+       + "    try { p.descendants().forEach(function(h) { h.destroyForcibly(); }); } catch (e) {}"
+       + "    p.destroyForcibly(); IJ.resetEscape(); break; }"
+       + "  if (!p.isAlive()) { var l2; while ((l2 = r.readLine()) != null) take(l2); break; }"
+       + "  java.lang.Thread.sleep(100); }"
+       + "IJ.showProgress(1.0);"
+       + "(cancelled ? '__SIMSOFTCOND_CANCELLED__\\n' : '') + out.toString();";
+    return eval("script", js);
 }
 
 // the command line's option names in a message, replaced by the names of the dialog's fields
