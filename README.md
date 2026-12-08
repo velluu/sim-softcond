@@ -43,7 +43,7 @@ The installer downloads Python and PyTorch (the CUDA build on a PC with an NVIDI
 
 ## Use it in FIJI
 
-The dialog follows FIJI's deep-learning plugins (StarDist, CSBDeep): it runs on the open image, the model is picked by name and the rarely needed settings sit under Advanced options. Like fairSIM and MUSICAL it asks for the optics up front, and frame order and parameter estimation use fairSIM's names. Unlike those plugins it is installed with its own installer, not from a FIJI update site.
+The dialog follows FIJI's deep-learning plugins (StarDist, CSBDeep): it runs on the open image, the model is picked by name and the rarely needed settings sit under Advanced options. Like fairSIM and MUSICAL it asks for the optics up front, and frame order and parameter estimation use fairSIM's names. Unlike those plugins it is installed with its own installer for now. The commands are ready to be served from a FIJI update site too, with the engine from the installer ([docs/update-site.md](docs/update-site.md)).
 
 1. Restart FIJI after the install and open a raw SIM stack: 9 frames per acquisition (3 angles x 3 phases), or T x 9 frames for a time-lapse. A 9-channel hyperstack works too. The whole frame is always used: the pattern estimation needs full frames. The image needs its pixel size (Image > Properties), or type it in the dialog: FIJI opens BioSR's `.mrc` files without one, enter 62.6 nm for them.
 2. Choose **Plugins > SIM SoftCond > SIM SoftCond Reconstruct**, pick the model of the structure you imaged, the frame order (`p,a` = phases fastest, fairSIM's default and the OMX order) and, if they differ from the model's, your pixel size, NA and emission wavelength.

@@ -28,6 +28,7 @@ Fixes from two independent audits (2026-12-08):
 - Adapt to my microscope with 3 or more fields holds the last field out and reports its PSNR against its reference before and after fine-tuning, with a warning if it got worse (`--use-all-fields` to train on every field). The new model records the held-out field and both values.
 - A time-lapse gives each kind of parameter-estimation warning in full once, then one line listing the other acquisitions that had it.
 - Guide: references for Adapt must be registered to the raw frames, and reused parameters keep the pattern phases (estimate on every acquisition if your phase drifts).
+- The FIJI commands find the engine on their own (SIMSOFTCOND_HOME or the installer's default folder) when no installer filled in its place, and otherwise say how to install it, so they can be served from a FIJI update site: `installer/stage-update-site.sh` lays the site out, docs/update-site.md says how to publish it.
 - README: a comparison with fairSIM 1.5.0 on 72 held-out BioSR stacks (sim-softcond ahead in PSNR on all 72, median 2.3 dB over tuned fairSIM; fairSIM finer in FRC at high signal on 16 of 56, and the reference caveat).
 - README and guide: what it is tested on and where it stops (matching structure, chip-SIM, 3D-SIM, photometry, memory), the recorded macro form, and the headless command for current FIJI.
 

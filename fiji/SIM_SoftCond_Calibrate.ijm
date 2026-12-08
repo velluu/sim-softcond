@@ -34,6 +34,7 @@
 // file as Windows-1252. A path that does not exist as written is decoded.
 exe = installedPath(exe);
 weights = installedPath(weights);
+found = locateEngine(exe, weights); exe = found[0]; weights = found[1];
 weights = modelPath(model, modelfile, weights);
 pixel_um = pixel_nm / 1000;
 // the new model stores this pixel size, and Reconstruct resamples other data to it, so it must be the real one
@@ -75,7 +76,7 @@ infoerr = getDirectory("temp") + "simsoftcond_info_error_" + d2s(getTime(), 0) +
 info = exec(exe, "info", weights, "--error-file", infoerr);
 if (File.exists(infoerr)) { info = info + notIn(File.openAsString(infoerr), info); dummy = File.delete(infoerr); }
 if (indexOf(info, "Cannot run program") >= 0)
-    exit("FIJI cannot find the sim-softcond program (" + exe + "). Install sim-softcond again with the installer from the release page, then restart FIJI.");
+    exit("The sim-softcond engine (Python, PyTorch and the models) is not installed on this computer.\nDownload the installer for your system from github.com/velluu/sim-softcond/releases/latest,\nrun it (one double-click, a few minutes), then run this command again.");
 px = jsonNumber(info, "pixel_size_um"); if (pixel_um > 0) px = pixel_um;
 use_na = jsonNumber(info, "na"); if (na > 0) use_na = na;
 use_wl = jsonNumber(info, "wavelength_um"); if (wavelength_nm > 0) use_wl = wavelength_nm / 1000;
@@ -133,6 +134,7 @@ function modelPath(m, file, deflt) {
     name = m; if (!robust) name = substring(m, 0, lengthOf(m) - 16);
     f = "biosr-" + name + "-unet-w2-b16";
     if (robust) f = f + "-robust";
+    if (deflt == "" || deflt == "0") exit("The sim-softcond engine (Python, PyTorch and the models) is not installed on this computer.\nDownload the installer for your system from github.com/velluu/sim-softcond/releases/latest,\nrun it (one double-click, a few minutes), then run this command again.");
     dir = File.getParent(deflt);
     p = dir + File.separator + f + ".pt";
     if (deflt == "" || !File.exists(p)) exit("The weights of " + m + " are not installed (" + p + ").\nInstall sim-softcond again, or choose From file... under Advanced options.");
@@ -168,6 +170,39 @@ function runEngine(args, label) {
        + "IJ.showProgress(1.0);"
        + "(cancelled ? '__SIMSOFTCOND_CANCELLED__\\n' : '') + out.toString();";
     return eval("script", js);
+}
+
+// The engine (Python, PyTorch, the models) when these commands came without the installer filling in its place (a FIJI
+// update site, a copy by hand): SIMSOFTCOND_HOME, then the installer's default folder for this system. As DeepImageJ
+// and Cellpose do for their engines, a missing engine gets one message that says how to install it.
+function locateEngine(exe0, w0) {
+    if (exe0 != "sim-softcond" && File.exists(exe0)) return newArray(exe0, w0);
+    sep = fromCharCode(10);                        // the candidate folders, one per line
+    list = "";
+    h = "" + call("java.lang.System.getenv", "SIMSOFTCOND_HOME");
+    if (h != "" && h != "null") list = list + h + sep;
+    os = toLowerCase(getInfo("os.name")); user = getInfo("user.home");
+    if (indexOf(os, "win") >= 0) {
+        la = "" + call("java.lang.System.getenv", "LOCALAPPDATA");
+        if (la != "" && la != "null") list = list + la + File.separator + "sim-softcond" + sep;
+    } else if (indexOf(os, "mac") >= 0) {
+        list = list + user + "/Library/Application Support/sim-softcond" + sep;
+    } else {
+        xdg = "" + call("java.lang.System.getenv", "XDG_DATA_HOME");
+        if (xdg != "" && xdg != "null") list = list + xdg + "/sim-softcond" + sep;
+        list = list + user + "/.local/share/sim-softcond" + sep;
+    }
+    homes = split(list, sep);
+    for (k = 0; k < homes.length; k++) {
+        e = homes[k] + File.separator + "env" + File.separator + "bin" + File.separator + "sim-softcond";
+        if (indexOf(os, "win") >= 0) e = homes[k] + File.separator + "env" + File.separator + "Scripts" + File.separator + "sim-softcond.exe";
+        if (File.exists(e)) {
+            w = w0;
+            if (w == "" || !File.exists(w)) w = homes[k] + File.separator + "weights" + File.separator + "biosr-CCPs-unet-w2-b16.pt";
+            return newArray(e, w);
+        }
+    }
+    return newArray(exe0, w0);                     // as it was: the program on the PATH, or the error below
 }
 
 // a path as written if it exists or has no %XX in it, else decoded from %XX (UTF-8)
