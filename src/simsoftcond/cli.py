@@ -576,15 +576,15 @@ def _main(argv):
                    help="run the network on the raw grid even when the pixel size differs from the training data by "
                         "more than 5 %% (by default the frames are Fourier-resampled to the training sampling and the "
                         "result back)")
-    r.add_argument("--reuse-calibration", action="store_true",
+    r.add_argument("--reuse-calibration", "--reuse-parameters", action="store_true",
                    help="time-lapse: calibrate the Wiener step once (on --calibrate-on) and reuse it for every acquisition")
     r.add_argument("--calibrate-on", default="brightest",
                    help="acquisition the calibration is taken from: 'brightest' (default, highest signal above background) "
                         "or its number, counted from 1. Measured on BioTISR: a calibration from the brightest acquisition reused on dim ones beats "
                         "calibrating each dim one on its own frames, one from the dimmest is worse")
     cg = r.add_mutually_exclusive_group()
-    cg.add_argument("--save-calibration", metavar="CAL.json", help="write the calibration (carrier, phases, modulation) to a file")
-    cg.add_argument("--load-calibration", metavar="CAL.json", help="reuse a saved calibration for every acquisition")
+    cg.add_argument("--save-calibration", "--save-parameters", metavar="CAL.json", help="write the calibration (carrier, phases, modulation) to a file")
+    cg.add_argument("--load-calibration", "--load-parameters", metavar="CAL.json", help="reuse a saved calibration for every acquisition")
     r.add_argument("--gpu-calibration", default="auto", choices=("auto", "on", "off"),
                    help="calibrate each acquisition on the GPU (CUDA only, a port of the CPU calibration, same estimates "
                         "within float rounding): about 1 s per acquisition on a CPU becomes tens of ms")

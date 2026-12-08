@@ -22,5 +22,11 @@ for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
     cat "$tmp" > "$rc" && rm -f "$tmp" && echo "removed the line from $rc"
   fi
 done
-case "$PREFIX" in */sim-softcond) rm -rf "$PREFIX" && echo "removed $PREFIX" ;; *) echo "not removing $PREFIX (unexpected name)" ;; esac
+case "$PREFIX" in */sim-softcond) rm -rf "$PREFIX" 2>/dev/null ;; *) echo "not removing $PREFIX (unexpected name)"; exit 1 ;; esac
+# on a network home (NFS) the running script keeps a file open and the folder can stay: say so instead of "removed"
+if [ -e "$PREFIX" ]; then
+  echo "could not remove all of $PREFIX (a file there is still in use, common on network drives): delete that folder by hand"
+  exit 1
+fi
+echo "removed $PREFIX"
 echo "sim-softcond is removed."

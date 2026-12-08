@@ -24,13 +24,13 @@
 
 // persistKey: FIJI remembers each field under this name; without it every FIJI script with a field called
 // "model" or "order" would share one remembered value
-#@ String (visibility=MESSAGE, value="<html><b>sim-softcond</b>: 2D-SIM reconstruction of the open raw stack (3 angles x 3 phases).<br>Pick the model of the structure you imaged: a model for another structure can invent or remove structure.<br>Guide and how to cite: github.com/velluu/sim-softcond</html>", required=false, persist=false) header
+#@ String (visibility=MESSAGE, value="<html><b>sim-softcond</b>: 2D-SIM reconstruction of the open raw stack (3 angles x 3 phases).<br>Pick the model of the structure you imaged: a model for another structure can invent or remove structure.<br>Guide and how to cite: github.com/velluu/sim-softcond. Models trained on BioSR (non-commercial use, cite it).</html>", required=false, persist=false) header
 #@ String (label="Model", choices={"choose the structure you imaged", "F-actin", "Microtubules", "CCPs", "ER", "F-actin (paper version)", "Microtubules (paper version)", "CCPs (paper version)", "ER (paper version)", "From file..."}, persistKey="simsoftcond.reconstruct.model") model
 #@ String (label="Frame order (fastest first)", choices={"p,a (phases fastest: fairSIM default, OMX)", "a,p (angles fastest)"}, persistKey="simsoftcond.reconstruct.frameorder") frameorder
 #@ Double (label="Raw pixel size at the sample, nm (0 = from the image)", value=0, persist=false) pixel_nm
 #@ Double (label="Objective NA (0 = from the model)", value=0, persist=false) na
 #@ Double (label="Emission wavelength, nm (0 = from the model)", value=0, persist=false) wavelength_nm
-#@ String (label="Show", choices={"result only", "result and widefield", "result, widefield, Wiener and diagnostic maps"}, persistKey="simsoftcond.reconstruct.show") show
+#@ String (label="Show", choices={"result only", "result and widefield", "result, widefield, Wiener and diagnostic maps", "all of these and power spectra"}, persistKey="simsoftcond.reconstruct.show") show
 #@ String (visibility=MESSAGE, value="<html><b>Advanced options</b></html>", required=false, persist=false) advanced
 #@ File (label="Model file (.pt, for From file...)", style="file", required=false, persistKey="simsoftcond.reconstruct.modelfile") modelfile
 #@ String (label="Parameter estimation", choices={"every acquisition", "once, reuse for the time-lapse", "load file"}, persistKey="simsoftcond.reconstruct.calmode") calmode
@@ -49,7 +49,8 @@ exe = installedPath(exe);
 weights = installedPath(weights);
 weights = modelPath(model, modelfile, weights);
 order = "angle-major"; if (startsWith(frameorder, "a,p")) order = "phase-major";
-diag = startsWith(show, "result, widefield");
+diag = startsWith(show, "result, widefield") || startsWith(show, "all");
+spectra = startsWith(show, "all");
 pixel_um = pixel_nm / 1000;
 
 if (input != "" && File.exists(input)) open(input);
@@ -126,7 +127,12 @@ prefix = work + stem + "_softcond";
 // clear what an earlier run left in this folder, so a failed run cannot open a stale result
 if (File.exists(prefix + "_error.txt")) dummy = File.delete(prefix + "_error.txt");
 if (File.exists(prefix + "_sr.tif")) dummy = File.delete(prefix + "_sr.tif");
-showStatus("sim-softcond: reconstructing " + src + " ...");
+// a rough duration, so a blocked FIJI is expected: measured 2.6 s per 502 x 502 acquisition with 8 averages on 8 CPU
+// threads, scaling with the pixel count, plus a few seconds to start (audit 2026-12-08). A GPU is much faster.
+nacq = nframes / 9;
+est = 4 + nacq * 2.6 * (getWidth() * getHeight()) / (502 * 502) * (0.35 + 0.65 * tta / 8);
+print("SIM_SoftCond: reconstructing " + nacq + " acquisition(s) of " + getWidth() + " x " + getHeight() + ", about " + d2s(est, 0) + " s on a laptop CPU (FIJI is busy until it is done)");
+showStatus("sim-softcond: reconstructing " + src + ", about " + d2s(est, 0) + " s ...");
 a_px = d2s(px, 7); a_na = d2s(use_na, 4); a_wl = d2s(use_wl, 6);
 // without the maps the tool skips them; with them it gets its own default again (exec() takes a fixed list of arguments)
 dflag = "--no-diagnostics"; if (diag) dflag = "--gpu-wiener=auto";
@@ -148,7 +154,7 @@ dummy = File.delete(rawfile);                      // the temporary copy of the 
 if (File.exists(prefix + "_error.txt")) {
     err = String.trim(File.openAsString(prefix + "_error.txt"));
     out = notIn(msg, err); if (out != "") print(out);
-    exit("sim-softcond failed. Its message:\n" + err);
+    exit("sim-softcond failed. Its message:\n" + uiWords(err));
 }
 if (!File.exists(prefix + "_sr.tif"))
     exit("sim-softcond did not produce an output. Its message:\n" + msg);
@@ -160,6 +166,7 @@ if (File.exists(prefix + "_warnings.txt")) warn = String.trim(File.openAsString(
 if (warn != "") {
     hint = "The Wiener image the network relies on may be wrong: check the frame order, pixel size, NA and wavelength. If the image is a crop, reconstruct the full frame and crop the result.";
     if (nframes % 15 == 0) hint = hint + " If this is 3D-SIM or 5-phase data (15 frames per plane), it is not supported.";
+    warn = uiWords(warn);
     print("SIM_SoftCond: WARNINGS\n" + warn + "\n" + hint);
     if (getInfo("java.awt.headless") != "true")
         showMessage("sim-softcond warnings", warn + "\n \n" + hint);
@@ -186,6 +193,10 @@ if (diag) {
         rename(stem + "_" + labels[i]);
         run("Enhance Contrast", "saturated=0.35");
     }
+}
+if (spectra) {                                     // as fairSIM shows: the spectra of the result and the Wiener image
+    selectImage(srid); run("FFT"); rename(stem + "_SR_spectrum");
+    if (isOpen(stem + "_Wiener")) { selectWindow(stem + "_Wiener"); run("FFT"); rename(stem + "_Wiener_spectrum"); }
 }
 selectImage(srid);                                 // the result is the active image after the command
 print("SIM_SoftCond: done, report " + prefix + "_calibration.json");
@@ -238,6 +249,19 @@ function modelPath(m, file, deflt) {
     p = dir + File.separator + f + ".pt";
     if (deflt == "" || !File.exists(p)) exit("The weights of " + m + " are not installed (" + p + ").\nInstall sim-softcond again, or choose From file... under Advanced options.");
     return p;
+}
+
+// the command line's option names in a message, replaced by the names of the dialog's fields
+function uiWords(t) {
+    t = replace(t, "--pixel-size", "Raw pixel size");
+    t = replace(t, "--wavelength", "Emission wavelength");
+    t = replace(t, "--na", "Objective NA");
+    t = replace(t, "--order", "Frame order");
+    t = replace(t, "--reuse-calibration", "Parameter estimation: once, reuse for the time-lapse");
+    t = replace(t, "--load-calibration", "Parameter estimation: load file");
+    t = replace(t, "the Wiener calibration", "the parameter estimation");
+    t = replace(t, "the calibration", "the parameter estimation");
+    return t;
 }
 
 // a path as written if it exists or has no %XX in it, else decoded from %XX (UTF-8)

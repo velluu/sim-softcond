@@ -119,7 +119,7 @@ for (i = 0; i < list.length; i++) {
 }
 ```
 
-Headless, give the full path of the installed command and the raw file with `input=` (the launcher in the Fiji.app folder, for example `fiji-linux-x64` on Linux with a current FIJI):
+A recorded line leaves the raw stack as the active image: use `selectWindow("<image>_SR")` to work on the result. Headless, give every field (a field left out is not filled from FIJI's memory), the full path of the installed command and the raw file with `input=` (the launcher in the Fiji.app folder, for example `fiji-linux-x64` on Linux with a current FIJI):
 
 ```bash
 /path/to/Fiji.app/fiji-linux-x64 --headless --run /path/to/Fiji.app/scripts/Plugins/SIM_SoftCond/SIM_SoftCond_Reconstruct.ijm \
