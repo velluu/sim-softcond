@@ -102,7 +102,7 @@ The dialog follows StarDist's layout and fairSIM's names:
 | Frame order (fastest first) | `p,a`: the 3 phases of angle 1, then of angle 2, then of angle 3 (fairSIM's default, the OMX order). `a,p`: the 3 angles of phase 1, then phase 2 ... |
 | Pixel size, NA, wavelength | your optics, back to 0 at every run: pixel size 0 = from the image (an image without one is refused, so the scale of the result is never a guess), NA and wavelength 0 = the model's |
 | Show | the result only, or also the widefield (mean of the 9 frames), the Wiener SIM image and the two diagnostic maps. "Result only" writes only the result, its report and its warnings |
-| Advanced options | the model file, parameter estimation (every acquisition, once for a time-lapse, or load a saved `calibration_saved.json`), flip and rotation averages, output folder |
+| Advanced options | the model file, the pattern period (0 = search; give it for chip-based SIM or fringes coarser than about 0.75 of the detection cut-off, which the default search does not reach), parameter estimation (every acquisition, once for a time-lapse, or load a saved `calibration_saved.json`), flip and rotation averages, output folder |
 
 The whole frame is always reconstructed: a selection on the image is ignored (the pattern estimation needs full frames), so crop the result. A colour image is refused: split the channels (Image > Color > Split Channels) and run each with its emission wavelength. A pixel size more than 5 % from the model's is handled by resampling the frames to the model's sampling and the result back.
 

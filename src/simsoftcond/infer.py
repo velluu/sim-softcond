@@ -100,7 +100,9 @@ def reconstruct(stack, model, meta, tta=8, device="cpu", channels_last=None, phy
     if channels_last is None:
         channels_last = str(device).startswith("cuda")
     on_cuda = str(device).startswith("cuda")
-    gpu_cal = calibration is None and on_cuda and gpu_calibration in ("auto", True, "on")
+    # the GPU calibrator has no pattern period hint: with one, the calibration runs on the CPU
+    gpu_cal = calibration is None and on_cuda and gpu_calibration in ("auto", True, "on") \
+        and not phys.get("pattern_period_um")
     gpu_reuse = calibration is not None and on_cuda and gpu_wiener in ("auto", True, "on")
     if gpu_cal or gpu_reuse:
         raw_t = torch_normalize(torch.as_tensor(stack, device=device))

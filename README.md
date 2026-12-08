@@ -64,7 +64,7 @@ Headless use is in the [guide](docs/guide.md#fiji).
 - **Tested on:** BioSR (TIRF-SIM and GI-SIM, 2D, 3 angles x 3 phases, 62.6 nm camera pixels, 488 nm excitation), four structures, cells held out from training. A second dataset (BioTISR) and W2S in the paper.
 - **The structure must match the model.** A model applied to another structure can invent or remove structure without any warning: the CCPs model on microtubules drew the filaments as chains of beads, worse than the widefield image. For structures other than the four, use **Adapt to my microscope** with a few reference fields, and compare with a classical reconstruction.
 - **Other pixel sizes** (for example 80 nm on an OMX) are resampled to the 62.6 nm the models were trained on, and the result back to twice your sampling (on BioSR resampled to 80 nm this recovered 1.2 to 4.2 dB over running at the camera grid).
-- **Not supported yet:** 3D-SIM and 5-phase data, and patterns coarser than about 0.75 of the detection cut-off (for example some chip-based TIRF-SIM): the pattern is then not found and a warning says so.
+- **Not supported yet:** 3D-SIM and 5-phase data. Patterns coarser than about 0.75 of the detection cut-off (for example some chip-based SIM) are not found by the default search (a warning says so): give their period in **Pattern period** (Advanced options, `--pattern-period`) and the search looks there.
 - **Intensities:** each acquisition is scaled to 0 to 1 on its own, so the result is not for photometry across a time-lapse.
 - **Memory:** the 2 MB models need about 5 GB of RAM for a 2048 x 2048 frame. The optional 31.4M models need about 34 GB for that frame.
 - **Not yet compared** on the same data with fairSIM, HiFi-SIM or commercial reconstruction software.

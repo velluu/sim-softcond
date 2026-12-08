@@ -148,7 +148,7 @@ def _new_processor(pixel_size_um, na, n_immersion, wavelength_um, angles, phases
 
 def calibrated_processor(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersion=TRAIN_N,
                          wavelength_um=TRAIN_LAM_UM, angles=TRAIN_ANGLES, phases=TRAIN_PHASES, state=None,
-                         refit_phases=False):
+                         refit_phases=False, pattern_period_um=None):
     """A calibrated Wiener processor for `stack` (normalised, (angles*phases, H, W)).
 
     state None: carrier, phases and modulation are estimated from `stack` (what wiener_sim does).
@@ -156,11 +156,23 @@ def calibrated_processor(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersio
     calibration code still runs and builds every filter itself, with its three estimators replaced by
     the saved values, so a reused calibration gives the same Wiener filters as the acquisition it came from.
     refit_phases (with a state): the carrier vectors and modulation are reused, the phases (each frame's and the
-    pattern's) are measured on `stack` (a pattern whose phase drifts between acquisitions, audit 2026-12-08)."""
+    pattern's) are measured on `stack` (a pattern whose phase drifts between acquisitions, audit 2026-12-08).
+    pattern_period_um: search the pattern within 15 % of this period instead of above 0.71 x 2 NA / wavelength, for
+    patterns the default search cannot reach (chip-based SIM, coarse fringes: audits of 2026-12-08)."""
     stack = np.ascontiguousarray(stack, dtype=np.float32)
     if stack.ndim != 3 or stack.shape[0] != angles * phases:
         raise ValueError(f"expected ({angles * phases}, H, W), got {stack.shape}")
     p = _new_processor(pixel_size_um, na, n_immersion, wavelength_um, angles, phases)
+    if pattern_period_um and state is None:
+        if pattern_period_um < 2 * pixel_size_um:
+            raise ValueError(f"pattern period {pattern_period_um} um is finer than twice the pixel size "
+                             f"({2 * pixel_size_um:g} um): the camera cannot sample it")
+        k_exp = (1.0 / pattern_period_um) * wavelength_um / na  # the vendored frequency unit is NA / wavelength
+        real_coarse = p._coarseFindCarrier
+
+        def coarse_near(band0, band1, mask, *_a, **_k):
+            return real_coarse(band0, band1, np.abs(p._kr - k_exp) < 0.15 * k_exp)
+        p._coarseFindCarrier = coarse_near
     n = None
     if state is not None:
         if state.get("format") != CAL_FORMAT:
@@ -341,9 +353,14 @@ def brightest_acquisition(acqs):
 
 def processor_kwargs(physics):
     """The physics record of a weights file (keys pixel_size_um, na, n, wavelength_um, angles, phases) as the
-    keyword arguments of calibrated_processor, wiener_sim and GpuCalibrator."""
-    return dict(pixel_size_um=physics["pixel_size_um"], na=physics["na"], n_immersion=physics["n"],
-                wavelength_um=physics["wavelength_um"], angles=physics["angles"], phases=physics["phases"])
+    keyword arguments of calibrated_processor, wiener_sim and GpuCalibrator. A pattern period hint
+    (pattern_period_um, from --pattern-period) is passed on when set: the GPU calibrator does not take it, the
+    reconstruction then calibrates on the CPU."""
+    kw = dict(pixel_size_um=physics["pixel_size_um"], na=physics["na"], n_immersion=physics["n"],
+              wavelength_um=physics["wavelength_um"], angles=physics["angles"], phases=physics["phases"])
+    if physics.get("pattern_period_um"):
+        kw["pattern_period_um"] = physics["pattern_period_um"]
+    return kw
 
 
 def calibrate_series(acqs, physics, on="brightest", source=""):
@@ -436,13 +453,14 @@ def processor_from_state(state, acqs, physics):
 
 
 def wiener_sim(stack, pixel_size_um=RAW_PX_UM, na=TRAIN_NA, n_immersion=TRAIN_N,
-               wavelength_um=TRAIN_LAM_UM, angles=TRAIN_ANGLES, phases=TRAIN_PHASES):
+               wavelength_um=TRAIN_LAM_UM, angles=TRAIN_ANGLES, phases=TRAIN_PHASES, pattern_period_um=None):
     """Noisy-data-calibrated generalised Wiener SIM reconstruction.
 
     stack : (angles*phases, H, W) float32, already normalised with normalize().
     Returns (wiener (2H, 2W) float32 in [0, 1], calibration dict).
     The carrier, phases and modulation are estimated from `stack` itself."""
-    p = calibrated_processor(stack, pixel_size_um, na, n_immersion, wavelength_um, angles, phases)
+    p = calibrated_processor(stack, pixel_size_um, na, n_immersion, wavelength_um, angles, phases,
+                             pattern_period_um=pattern_period_um)
     rec, used = wiener_from_processor(p, stack)
     return rec, calibration_report(p, used, pixel_size_um, na, wavelength_um)
 
@@ -579,7 +597,8 @@ def calibration_warnings(rep):
     if max(fs) > 0 and 1000.0 / max(fs) < limit_nm:
         w.append(f"pattern period {1000.0 / max(fs):.0f} nm is finer than the objective can project (about "
                  f"{limit_nm:.0f} nm for NA {na:g} at {1000 * wl:.0f} nm): the pixel size is "
-                 "probably wrong. Check it (--pixel-size, or Image > Properties in FIJI)")
+                 "probably wrong. Check it (--pixel-size, or Image > Properties in FIJI). Ignore this if the pattern "
+                 "does not come through the objective (chip-based SIM)")
     if max(fs) > 0 and (max(fs) - min(fs)) / max(fs) > CARRIER_SPREAD_TOL:
         w.append(f"carrier magnitudes differ by more than {100 * CARRIER_SPREAD_TOL:.0f} % across angles "
                  f"({min(fs):.3f} to {max(fs):.3f} cyc/um): check the calibration or the frame order")

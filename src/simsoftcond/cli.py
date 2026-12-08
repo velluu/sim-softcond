@@ -126,7 +126,10 @@ def cmd_recon(a):
         if path:
             _check_folder(path, opt)
     model, meta = load_weights(_resolve_weights(a.weights), device=dev)
-    override = dict(pixel_size_um=a.pixel_size, wavelength_um=a.wavelength, na=a.na)
+    override = dict(pixel_size_um=a.pixel_size, wavelength_um=a.wavelength, na=a.na, pattern_period_um=a.pattern_period)
+    if a.pattern_period is not None and not 0.05 <= a.pattern_period <= 5:
+        raise UserError(f"--pattern-period {a.pattern_period} is outside 0.05 to 5 um: give the period at the sample in "
+                        "um (for example 0.46)")
     merge_physics(meta["physics"], override)                       # a unit slip stops here, before any work
     phys = meta["physics"]
     acqs = split_acquisitions(read_any(a.input), frames=phys["angles"] * phys["phases"], order=a.order,
@@ -617,6 +620,10 @@ def _main(argv):
     r.add_argument("--na", type=float, help="objective NA for the Wiener step (default: training value)")
     r.add_argument("--no-diagnostics", action="store_true",
                    help="skip the three diagnostic maps (the reconstruction, calibration report and warnings are written)")
+    r.add_argument("--pattern-period", type=float, metavar="UM",
+                   help="the illumination pattern's period at the sample, in um (for example 0.46): the pattern is "
+                        "searched within 15 %% of it. For patterns the default search cannot find (chip-based SIM, "
+                        "fringes coarser than about 0.75 of the detection cut-off)")
     r.add_argument("--refit-phases", action="store_true",
                    help="with a reused or loaded calibration: keep its pattern direction, period and modulation, measure "
                         "the phases on every acquisition (for a pattern whose phase drifts; reuse warns above 45 deg)")

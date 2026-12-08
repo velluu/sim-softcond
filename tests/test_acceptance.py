@@ -431,3 +431,36 @@ def test_refit_with_stable_phases_matches_reuse_closely(tmp_path):
     a = np.asarray(proc.reconstruct_rfftw(normalize(raw).astype(np.float32)))
     b = np.asarray(q.reconstruct_rfftw(normalize(raw).astype(np.float32)))
     assert np.corrcoef(a.ravel(), b.ravel())[0, 1] > 0.999
+
+
+# 0.6.0: a pattern the default search cannot reach is found with a period hint (audits 2026-12-08)
+
+def test_a_coarse_pattern_needs_and_takes_a_period_hint(tmp_path):
+    from simsoftcond.physics import wiener_sim, normalize
+    # cut-off 2 NA / wavelength = 5.33 cyc/um for the training optics: 3.2 cyc/um is 0.6 of it, below the default search
+    raw, truth = simulate_sim(make_object(256, seed=9), carrier_cyc_per_um=3.2, seed=9)
+    x = normalize(np.asarray(raw, np.float32)).astype(np.float32)
+    try:
+        _, rep0 = wiener_sim(x)
+        found0 = [a["carrier_cyc_per_um"] for a in rep0["angles"]]
+    except ValueError:
+        found0 = []
+    assert not found0 or max(abs(f - 3.2) / 3.2 for f in found0) > 0.05      # the default search misses it
+    _, rep = wiener_sim(x, pattern_period_um=1 / 3.2)
+    found = [a["carrier_cyc_per_um"] for a in rep["angles"]]
+    assert max(abs(f - 3.2) / 3.2 for f in found) < 0.03, found
+    angs = sorted(a["angle_deg"] % 180 for a in rep["angles"])
+    assert max(abs(a - b) for a, b in zip(angs, (10.0, 70.0, 130.0))) < 2, angs
+
+
+def test_the_period_hint_reaches_the_command_line_report(tmp_path):
+    raw, _ = simulate_sim(make_object(256, seed=9), carrier_cyc_per_um=3.2, seed=9)
+    f = str(tmp_path / "coarse.tif")
+    tifffile.imwrite(f, np.asarray(raw, np.float32))
+    w, o = _weights(tmp_path), str(tmp_path / "c")
+    assert cli.main(["recon", f, "-w", w, "-o", o, "--tta", "1", "--device", "cpu", "--pixel-size", "0.0626",
+                     "--pattern-period", "0.3125"]) == 0
+    rep = json.load(open(o + "_calibration.json"))
+    assert rep["physics"]["pattern_period_um"] == 0.3125
+    per = [a["pattern_period_nm"] for a in rep["acquisitions"][0]["angles"]]
+    assert max(abs(p - 312.5) / 312.5 for p in per) < 0.03, per

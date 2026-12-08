@@ -35,6 +35,7 @@
 #@ File (label="Model file (.pt, for From file...)", style="file", required=false, persistKey="simsoftcond.reconstruct.modelfile") modelfile
 #@ String (label="Parameter estimation", choices={"every acquisition", "once, reuse for the time-lapse", "once for the pattern, phases every acquisition", "load file"}, persistKey="simsoftcond.reconstruct.calmode") calmode
 #@ File (label="Parameter file (load file only, a saved calibration_saved.json)", style="file", required=false, persistKey="simsoftcond.reconstruct.calfile") calfile
+#@ Double (label="Pattern period, nm (0 = search; for chip-SIM or coarse fringes)", value=0, persist=false) period_nm
 #@ Integer (label="Flip and rotation averages (1 to 8, 1 = fastest)", value=8, min=1, max=8, persistKey="simsoftcond.reconstruct.tta") tta
 #@ File (label="Output folder (empty = temporary folder)", style="directory", required=false, persistKey="simsoftcond.reconstruct.outdir") outdir
 // set by the installer, not shown. input: a raw stack file read instead of the active image (headless, batch)
@@ -136,21 +137,22 @@ showStatus("sim-softcond: reconstructing " + src + ", about " + d2s(est, 0) + " 
 a_px = d2s(px, 7); a_na = d2s(use_na, 4); a_wl = d2s(use_wl, 6);
 // without the maps the tool skips them; with them it gets its own default again (exec() takes a fixed list of arguments)
 dflag = "--no-diagnostics"; if (diag) dflag = "--gpu-wiener=auto";
+pflag = "--gpu-wiener=auto"; if (period_nm > 0) pflag = "--pattern-period=" + d2s(period_nm / 1000, 6);
 if (calmode == "load file") {
     if (calfile == "" || !File.exists(calfile)) exit("Choose the parameter file to load (Advanced options).");
     msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
-               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, "--load-calibration", calfile);
+               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, pflag, "--load-calibration", calfile);
 } else if (calmode == "once for the pattern, phases every acquisition") {
     msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
-               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, "--reuse-calibration", "--refit-phases",
+               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, pflag, "--reuse-calibration", "--refit-phases",
                "--save-calibration", work + "calibration_saved.json");
 } else if (calmode == "once, reuse for the time-lapse") {
     msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
-               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, "--reuse-calibration",
+               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, pflag, "--reuse-calibration",
                "--save-calibration", work + "calibration_saved.json");
 } else {
     msg = exec(exe, "recon", rawfile, "-w", weights, "-o", prefix, "--error-file", prefix + "_error.txt", "--tta", "" + tta, "--order", order,
-               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag);
+               "--pixel-size", a_px, "--na", a_na, "--wavelength", a_wl, dflag, pflag);
 }
 dummy = File.delete(rawfile);                      // the temporary copy of the raw stack
 // the tool writes _sr.tif only when the whole run succeeded, and _error.txt when it failed. With --error-file its
