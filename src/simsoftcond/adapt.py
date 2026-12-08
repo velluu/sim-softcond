@@ -67,6 +67,62 @@ def prepare_pair(stack, reference, meta, physics=None, with_report=False):
     return (x, y, rep) if with_report else (x, y)
 
 
+def _ncc_map(a, b):
+    """Circular normalised cross-correlation of two same-size images (Hann-windowed, zero mean, unit norm):
+    the value at (dy, dx) is the correlation coefficient of a with b moved by (dy, dx)."""
+    win = np.outer(np.hanning(a.shape[0]), np.hanning(a.shape[1])).astype(np.float64)
+    out = []
+    for im in (a, b):
+        im = np.asarray(im, dtype=np.float64)
+        im = (im - im.mean()) * win
+        im = im - im.mean()
+        out.append(im / (np.linalg.norm(im) + 1e-12))
+    return np.fft.ifft2(np.fft.fft2(out[0]) * np.conj(np.fft.fft2(out[1]))).real
+
+
+def _subpixel_peak(c):
+    """(dy, dx, value) of the maximum of a circular correlation map, parabolic sub-pixel fit, shifts wrapped."""
+    iy, ix = np.unravel_index(int(np.argmax(c)), c.shape)
+    def frac(m, p, n):
+        den = m - 2 * c[iy, ix] + p
+        return 0.0 if abs(den) < 1e-12 else 0.5 * (m - p) / den
+    fy = frac(c[(iy - 1) % c.shape[0], ix], c[(iy + 1) % c.shape[0], ix], c.shape[0])
+    fx = frac(c[iy, (ix - 1) % c.shape[1]], c[iy, (ix + 1) % c.shape[1]], c.shape[1])
+    dy = (iy + fy + c.shape[0] / 2) % c.shape[0] - c.shape[0] / 2
+    dx = (ix + fx + c.shape[1] / 2) % c.shape[1] - c.shape[1] / 2
+    return float(dy), float(dx), float(c[iy, ix])
+
+
+def reference_registration(stack, reference):
+    """How the reference (2H, 2W) sits on the raw frames (9, H, W): the shift (dy, dx) in output pixels of the
+    reference against the widefield (mean of the frames, Fourier-upsampled 2x), the correlation at that shift, and
+    the best flip ('none', 'top-bottom', 'left-right', 'both') with its correlation. The reference is blurred to the
+    widefield's bandwidth by the comparison itself (Hann window, plain cross-correlation, no whitening)."""
+    from .physics import fourier_resize
+    ref = np.asarray(reference, dtype=np.float32)
+    wf = fourier_resize(np.asarray(stack, dtype=np.float32).mean(0), ref.shape)
+    res = {}
+    for name, r in (("none", ref), ("top-bottom", ref[::-1]), ("left-right", ref[:, ::-1]), ("both", ref[::-1, ::-1])):
+        res[name] = _subpixel_peak(_ncc_map(r, wf))
+    dy, dx, corr = res["none"]
+    best = max(res, key=lambda k: res[k][2])
+    return dict(dy=dy, dx=dx, corr=corr, best_flip=best, best_flip_corr=res[best][2])
+
+
+def shift_image(img, dy, dx):
+    """img moved by (dy, dx) pixels (sub-pixel, Fourier shift theorem, circular)."""
+    img = np.asarray(img, dtype=np.float64)
+    ky = np.fft.fftfreq(img.shape[0])[:, None]
+    kx = np.fft.fftfreq(img.shape[1])[None, :]
+    return np.fft.ifft2(np.fft.fft2(img) * np.exp(-2j * np.pi * (ky * dy + kx * dx))).real.astype(np.float32)
+
+
+# measured on 48 BioSR reference / raw pairs (4 structures, 6 cells, 2 signal levels, 2026-12-08, r125): shifts within
+# 0.32 output pixels, correlation 0.70 to 0.95, never a better flip. A reference of another field: 0.25, flipped 0.12
+REGISTRATION_MIN_CORR = 0.4
+REGISTRATION_MAX_SHIFT = 0.5
+
+
 def _d4(t, k, flip):
     t = torch.rot90(t, k, dims=(-2, -1))
     return torch.flip(t, dims=(-1,)) if flip else t

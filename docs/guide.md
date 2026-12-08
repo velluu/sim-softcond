@@ -70,7 +70,7 @@ Time-lapse: with `--reuse-calibration` the calibration comes from the brightest 
 The weights were trained on BioSR (one microscope). On another microscope, calibrate them with a few fields that have a high-SNR reference:
 
 1. Image 2 to 10 fixed fields twice: at your working signal (raw 9-frame stacks) and at high signal, reconstructed with your usual SIM software (the reference).
-2. Put them in one folder as `<field>_ref.tif` (reference, twice the raw size in each direction) and `<field>_raw*.tif` (one or more raw stacks of that field). The reference must sit exactly on the raw frames: a shift of one output pixel (about 31 nm) cost 4.2 to 6.6 dB in an audit, and the fine-tune then learns a blur. Check it by overlaying the reference on the widefield (mean of the 9 frames) upsampled 2x. Give your real pixel size: the new model stores it and is used at that sampling.
+2. Put them in one folder as `<field>_ref.tif` (reference, twice the raw size in each direction) and `<field>_raw*.tif` (one or more raw stacks of that field). The reference must sit on the raw frames: a shift of one output pixel (about 31 nm) cost 4.2 to 6.6 dB in an audit. `calibrate` checks each field against the widefield of its raw frames: a reference more than half an output pixel off is shifted back onto them (`--no-register` turns that off), a flipped reference or one of another field stops the run with a message. On 48 BioSR pairs the references sat within 0.32 output pixels, correlation 0.70 to 0.95. Give your real pixel size: the new model stores it and is used at that sampling.
 3. Run (start from the `-b16` weights of your structure: the numbers below were measured that way, the `-b16-robust` weights were not tested as a starting point)
 
    ```bash

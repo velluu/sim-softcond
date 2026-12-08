@@ -385,7 +385,8 @@ def cmd_calibrate(a):
     """Fine-tune on a folder of pairs: <field>_ref.tif (high-SNR reference reconstruction, 2H x 2W) and one
     or more <field>_raw*.tif (raw stacks of the same field at working signal, 9 frames or T x 9)."""
     import glob
-    from .adapt import calibrated_meta, finetune, fit_loss, prepare_pair, save_weights
+    from .adapt import (REGISTRATION_MAX_SHIFT, REGISTRATION_MIN_CORR, calibrated_meta, finetune, fit_loss,
+                        prepare_pair, reference_registration, save_weights, shift_image)
     from .io import read_any, split_acquisitions
     from .model import load_weights
     from .physics import merge_physics
@@ -425,9 +426,30 @@ def cmd_calibrate(a):
                     raise UserError(f"-o {a.output} would overwrite the input {f}: choose another name")
         ref = read_any(rp)
         fields += 1
-        for f in raws:
-            for t, st in enumerate(split_acquisitions(read_any(f), frames=phys["angles"] * phys["phases"],
-                                                      order=a.order, angles=phys["angles"], phases=phys["phases"])):
+        stacks = [(f, split_acquisitions(read_any(f), frames=phys["angles"] * phys["phases"], order=a.order,
+                                         angles=phys["angles"], phases=phys["phases"])) for f in raws]
+        # the reference must sit on the raw frames: a shift of one output pixel cost 4.2 to 6.6 dB (audit 2026-12-08),
+        # and FIJI opens some MRC files flipped top to bottom
+        if ref.ndim == 2 and stacks[0][1].shape[-2:] == (ref.shape[0] // 2, ref.shape[1] // 2):
+            reg = reference_registration(stacks[0][1][0], ref)
+            if reg["best_flip"] != "none" and reg["best_flip_corr"] > reg["corr"] + 0.2 \
+                    and reg["best_flip_corr"] >= REGISTRATION_MIN_CORR:
+                raise UserError(f"{os.path.basename(rp)} is flipped {reg['best_flip']} against its raw frames "
+                                f"(correlation {reg['corr']:.2f} as it is, {reg['best_flip_corr']:.2f} flipped): flip it "
+                                "(FIJI: Image > Transform) so it lies on the raw frames")
+            if reg["corr"] < REGISTRATION_MIN_CORR:
+                raise UserError(f"{os.path.basename(rp)} does not look like the same field as {os.path.basename(raws[0])} "
+                                f"(correlation {reg['corr']:.2f} with its widefield, matching BioSR pairs give 0.70 to "
+                                "0.95): check the file names and the frame order")
+            off = max(abs(reg["dy"]), abs(reg["dx"]))
+            if off > REGISTRATION_MAX_SHIFT and not a.no_register:
+                ref = shift_image(ref, -reg["dy"], -reg["dx"])
+                print(f"{field}: the reference sat {reg['dy']:+.2f}, {reg['dx']:+.2f} output pixels off its raw frames "
+                      f"(correlation {reg['corr']:.2f}), shifted back onto them")
+            else:
+                print(f"{field}: reference on its raw frames within {off:.2f} output pixels (correlation {reg['corr']:.2f})")
+        for f, acqs_f in stacks:
+            for t, st in enumerate(acqs_f):
                 x, y, rep = prepare_pair(st, ref, meta, physics=override, with_report=True)
                 pairs.append((x, y))
                 for wn in rep["warnings"]:          # stdout: the FIJI macro shows calibrate's stdout
@@ -596,6 +618,9 @@ def _main(argv):
     c.add_argument("--weights", "-w", required=True)
     c.add_argument("-o", "--output", required=True, help="new weights file (.pt)")
     c.add_argument("--steps", type=int, default=1000)
+    c.add_argument("--no-register", action="store_true",
+                   help="do not shift a reference that sits more than half an output pixel off its raw frames (it is "
+                        "still checked for a flip and for being another field)")
     c.add_argument("--lr", type=float, default=5e-5)
     c.add_argument("--seed", type=int, default=0)
     c.add_argument("--name", help="name stored in the new weights (default: <base>-cal-<folder>)")

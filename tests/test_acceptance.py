@@ -347,3 +347,45 @@ def test_the_uneven_angle_warning_points_to_the_remedies():
     rep = dict(angles=[dict(angle_deg=a, carrier_cyc_per_um=4.0, modulation=0.3) for a in (137.5, 19.8, 60.9)])
     w = [x for x in P.calibration_warnings(rep) if "not evenly spaced" in x][0]
     assert "--reuse-calibration" in w and "reconstruct the full frame" in w and "--load-calibration" not in w
+
+
+# 0.6.0: the reference must sit on its raw frames (Fable audit 2026-12-08)
+
+def test_the_reference_is_checked_against_its_raw_frames(tmp_path, capsys):
+    w = _weights(tmp_path)
+    d = _pairs(tmp_path, w)
+    assert cli.main(["calibrate", d, "-w", w, "-o", str(tmp_path / "m.pt"), "--steps", "1", "--device", "cpu"]) == 0
+    out = capsys.readouterr().out
+    # the simulator's pairs sit about 0.8 output pixels off in x (their downsampling convention), so they may be moved
+    assert "f3: reference on its raw frames within" in out or "f3: the reference sat" in out
+
+
+def test_a_shifted_reference_is_shifted_back(tmp_path, capsys):
+    w = _weights(tmp_path)
+    d = _pairs(tmp_path, w)
+    ref = tifffile.imread(os.path.join(d, "f3_ref.tif"))
+    tifffile.imwrite(os.path.join(d, "f3_ref.tif"), np.roll(ref, 3, 0))
+    assert cli.main(["calibrate", d, "-w", w, "-o", str(tmp_path / "m.pt"), "--steps", "1", "--device", "cpu"]) == 0
+    out = capsys.readouterr().out
+    assert "f3: the reference sat +3." in out or "f3: the reference sat +2.9" in out, out
+
+
+def test_a_flipped_reference_is_refused(tmp_path, capsys):
+    w = _weights(tmp_path)
+    d = _pairs(tmp_path, w)
+    ref = tifffile.imread(os.path.join(d, "f3_ref.tif"))
+    tifffile.imwrite(os.path.join(d, "f3_ref.tif"), ref[::-1].copy())
+    assert cli.main(["calibrate", d, "-w", w, "-o", str(tmp_path / "m.pt"), "--steps", "1", "--device", "cpu"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "flipped top-bottom" in err
+
+
+def test_the_reference_of_another_field_is_refused(tmp_path, capsys):
+    w = _weights(tmp_path)
+    d = _pairs(tmp_path, w)
+    a, b = (tifffile.imread(os.path.join(d, f"f{s}_ref.tif")) for s in (3, 4))
+    tifffile.imwrite(os.path.join(d, "f3_ref.tif"), b)
+    tifffile.imwrite(os.path.join(d, "f4_ref.tif"), a)
+    assert cli.main(["calibrate", d, "-w", w, "-o", str(tmp_path / "m.pt"), "--steps", "1", "--device", "cpu"]) == 2
+    err = capsys.readouterr().err
+    assert _one_line(err) and "does not look like the same field" in err
