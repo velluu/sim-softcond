@@ -1,4 +1,4 @@
-# Adds Plugins > SIM SoftCond > Reconstruct and > Calibrate to my microscope to FIJI, with this install's program
+# Adds Plugins > SIM SoftCond > SIM SoftCond Reconstruct and > SIM SoftCond Adapt to my microscope to FIJI, with this install's program
 # and weights filled in, so FIJI needs no PATH and no weights file picked by hand.
 #   powershell -ExecutionPolicy Bypass -File sim-softcond-add-to-fiji.ps1 [-Fiji C:\path\to\Fiji.app]
 param([string]$Fiji = "")
@@ -52,8 +52,9 @@ foreach ($f in $found) {
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
     # recorded before writing, so the uninstaller removes whatever gets written
     if (-not ((Test-Path $record) -and ((Get-Content -Encoding UTF8 $record) -contains $dest))) { Add-Content -Encoding UTF8 -Path $record -Value $dest }
-    [IO.File]::WriteAllText((Join-Path $dest "Reconstruct.ijm"), $r, (New-Object Text.UTF8Encoding $false))
-    [IO.File]::WriteAllText((Join-Path $dest "Calibrate_to_my_microscope.ijm"), $c, (New-Object Text.UTF8Encoding $false))
+    foreach ($old in "Reconstruct.ijm", "Calibrate_to_my_microscope.ijm") { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $dest $old) }  # the menu entries of 0.5.x
+    [IO.File]::WriteAllText((Join-Path $dest "SIM_SoftCond_Reconstruct.ijm"), $r, (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText((Join-Path $dest "SIM_SoftCond_Adapt_to_my_microscope.ijm"), $c, (New-Object Text.UTF8Encoding $false))
     $added += $f
   } catch {
     # a FIJI installed by an administrator, for example in C:\Program Files

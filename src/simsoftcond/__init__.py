@@ -1,5 +1,5 @@
 """sim-softcond: soft physics-conditioned deep-learning reconstruction for 2D-SIM."""
-__version__ = "0.5.6"
+__version__ = "0.6.0"
 
 # The public names load on first use (PEP 562), so `sim-softcond --version`, usage errors and the FIJI macros' calls do
 # not pay for importing torch before they need it (measured 3.6 s and 675 MB eager, 0.17 s and 28 MB lazy).

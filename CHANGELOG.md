@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0 (2026-12-08)
+
+The FIJI commands now work like FIJI's deep-learning plugins (StarDist, CSBDeep, DeepImageJ) and use fairSIM's names, so they feel familiar to SIM users. The Python package and the command line are unchanged.
+
+- Runs on the open image. The model is chosen by name (F-actin (robust) ...), "From file..." takes any .pt file. The program path and the weights file are no longer in the dialog: the installer sets them.
+- Frame order in fairSIM's notation, `p,a` or `a,p`. Pixel size in nm. "Wiener calibration" is now "Parameter estimation", and "Calibrate to my microscope" is now "Adapt to my microscope", so "calibration" no longer means two things.
+- Show: the result only, or also a widefield image (the mean of the 9 frames, as fairSIM shows), the Wiener image and the diagnostic maps. Windows are named `<image>_SR`, `<image>_widefield` ...
+- The rarely needed fields sit under Advanced options, with a header line linking the guide.
+- Menu entries are named SIM SoftCond Reconstruct and SIM SoftCond Adapt to my microscope, so a macro line names the tool. Installing over 0.5.x removes the old entries.
+- A 9-channel hyperstack is read as it is. A frame count that is also a multiple of 15 (3D-SIM or 5 phases, not supported) gets a warning.
+
 ## 0.5.6 (2026-11-29)
 
 Documentation fixes from the independent check of 0.5.5. The installers behave as in 0.5.3 and the Python package is unchanged apart from the version.

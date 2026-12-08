@@ -1,38 +1,41 @@
-// SIM_SoftCond_Calibrate.ijm (v0.4.3) - adapt sim-softcond weights to your microscope from FIJI, no terminal.
-//
-// Install like SIM_SoftCond.ijm (Plugins > Macros > Install...).
-// What it does: fine-tunes the network on 2 to 10 fields of your own instrument for which you have a
-// high-SNR reference reconstruction (for example a long-exposure SIM image reconstructed with your usual
-// software). On BioTISR, 2 fields recovered about half of the gap to a network trained on that instrument,
-// 10 fields about 54 %.
+// SIM_SoftCond_Calibrate.ijm (v0.6.0) - Plugins > SIM SoftCond > SIM SoftCond Adapt to my microscope.
+// Fine-tunes a sim-softcond model on 2 to 10 fields of your own microscope for which you have a high-signal
+// reference reconstruction (for example a long-exposure SIM image reconstructed with your usual software).
+// On BioTISR, 2 fields recovered about half of the gap to a network trained on that microscope, 10 fields 54 %.
 // Pairs folder, one entry per field:
-//   <field>_ref.tif    the high-SNR reference reconstruction, 2H x 2W
+//   <field>_ref.tif    the high-signal reference reconstruction, 2H x 2W
 //   <field>_raw.tif    one or more raw stacks of the same field at your working signal (9 frames, or T x 9),
 //                      extra ones as <field>_raw2.tif, <field>_raw_t10.tif ...
-// Optional: "Build the pairs folder from open images" copies the active reference image and the raw
-// stacks you pick into the folder under one field name, so you can build it field by field from FIJI.
-// Output: a new weights file. Use it in SIM_SoftCond.ijm (Weights file).
-// Headless: ImageJ-linux64 --headless --console --run SIM_SoftCond_Calibrate.ijm 'exe="...",weights="...",
-//   pairs="...",output="...",steps=1000,pixel_um=0,na=0,wavelength_nm=0,build=false,field=""'
+// "First add a field from open images" copies the active reference image and the raw stacks you pick into the
+// folder under one field name, so you can build it field by field from FIJI.
+// Output: a new model file (.pt). Reconstruct with it: Model "From file..." under Advanced options.
+// Headless or batch: --run this file with model="F-actin",pairs="/path/pairs",output="/path/mine.pt",... (docs/guide.md).
 
 // persistKey: FIJI remembers each field under this name; without it every FIJI script with a field called
-// "weights" or "input" would share one remembered value
-#@ String (label="sim-softcond executable", value="sim-softcond", persistKey="simsoftcond.exe") exe
-#@ File (label="Base weights file (.pt)", style="file", persistKey="simsoftcond.calibrate.weights") weights
+// "model" or "output" would share one remembered value
+#@ String (visibility=MESSAGE, value="<html><b>sim-softcond</b>: adapt a model to your microscope with 2 to 10 reference fields.<br>Guide: github.com/velluu/sim-softcond</html>", required=false, persist=false) header
+#@ String (label="Start from model", choices={"F-actin", "Microtubules", "CCPs", "ER", "F-actin (robust)", "Microtubules (robust)", "CCPs (robust)", "ER (robust)", "From file..."}, persistKey="simsoftcond.calibrate.model") model
 #@ File (label="Pairs folder (<field>_ref.tif + <field>_raw*.tif)", style="directory", persistKey="simsoftcond.calibrate.pairs") pairs
-#@ File (label="New weights file to write (.pt)", style="save", persistKey="simsoftcond.calibrate.output") output
-#@ Integer (label="Fine-tuning steps", value=1000, min=50, max=20000, persistKey="simsoftcond.calibrate.steps") steps
-#@ Double (label="Raw pixel size at the sample, um (0 = from the weights)", value=0, persistKey="simsoftcond.calibrate.pixel_um") pixel_um
-#@ Double (label="Objective NA (0 = from the weights)", value=0, persistKey="simsoftcond.calibrate.na") na
-#@ Double (label="Emission wavelength, nm (0 = from the weights)", value=0, persistKey="simsoftcond.calibrate.wavelength_nm") wavelength_nm
+#@ File (label="New model file to write (.pt)", style="save", persistKey="simsoftcond.calibrate.output") output
 #@ Boolean (label="First add a field from open images (active image = reference)", value=false, persistKey="simsoftcond.calibrate.build") build
 #@ String (label="Field name when adding (e.g. cell01)", value="", persistKey="simsoftcond.calibrate.field") field
+#@ String (visibility=MESSAGE, value="<html><b>Advanced options</b></html>", required=false, persist=false) advanced
+#@ File (label="Model file (.pt, for From file...)", style="file", required=false, persistKey="simsoftcond.calibrate.modelfile") modelfile
+#@ Integer (label="Fine-tuning steps", value=1000, min=50, max=20000, persistKey="simsoftcond.calibrate.steps") steps
+#@ Double (label="Raw pixel size at the sample, nm (0 = from the model)", value=0, persistKey="simsoftcond.calibrate.pixel_nm") pixel_nm
+#@ Double (label="Objective NA (0 = from the model)", value=0, persistKey="simsoftcond.calibrate.na") na
+#@ Double (label="Emission wavelength, nm (0 = from the model)", value=0, persistKey="simsoftcond.calibrate.wavelength_nm") wavelength_nm
+// set by the installer, not shown
+#@ String (visibility=INVISIBLE, persist=false, label="sim-softcond executable", value="sim-softcond", persistKey="simsoftcond.exe") exe
+#@ File (visibility=INVISIBLE, persist=false, label="Default weights", required=false, style="file", persistKey="simsoftcond.calibrate.weights") weights
 
 // The installer writes this install's program and weights paths percent-encoded (%XX for letters outside ASCII
 // and for % + "), so FIJI reads them right under any text encoding: an old Java 8 FIJI on Windows reads this
 // file as Windows-1252. A path that does not exist as written is decoded.
 exe = installedPath(exe);
 weights = installedPath(weights);
+weights = modelPath(model, modelfile, weights);
+pixel_um = pixel_nm / 1000;
 
 if (build) {
     if (nImages == 0) exit("Open the reference reconstruction first (it becomes <field>_ref.tif).");
@@ -70,7 +73,7 @@ infoerr = getDirectory("temp") + "simsoftcond_info_error_" + getTime() + ".txt";
 info = exec(exe, "info", weights, "--error-file", infoerr);
 if (File.exists(infoerr)) { info = info + notIn(File.openAsString(infoerr), info); dummy = File.delete(infoerr); }
 if (indexOf(info, "Cannot run program") >= 0)
-    exit("FIJI cannot find the sim-softcond program (" + exe + "). Give its full path in the first field of the dialog.\nWindows: run  where.exe sim-softcond  in the terminal where you installed it.\nmacOS and Linux: run  which sim-softcond");
+    exit("FIJI cannot find the sim-softcond program (" + exe + "). Install sim-softcond again with the installer from the release page, then restart FIJI.");
 px = jsonNumber(info, "pixel_size_um"); if (pixel_um > 0) px = pixel_um;
 use_na = jsonNumber(info, "na"); if (na > 0) use_na = na;
 use_wl = jsonNumber(info, "wavelength_um"); if (wavelength_nm > 0) use_wl = wavelength_nm / 1000;
@@ -93,7 +96,7 @@ if (File.exists(errfile)) {
 if (!File.exists(output) || File.dateLastModified(output) == before)
     exit("sim-softcond calibrate did not write " + output + ". Its message:\n" + msg);
 print(msg);
-print("SIM_SoftCond_Calibrate: done, new weights " + output + ". Choose them as the Weights file when you reconstruct.");
+print("SIM_SoftCond_Calibrate: done, new model " + output + ". To use it: SIM SoftCond Reconstruct, Model From file... and this file under Advanced options.");
 
 // the lines of text that are not lines of other
 function notIn(text, other) {
@@ -110,6 +113,22 @@ function jsonNumber(text, key) {
     k = j + 1;
     while (k < lengthOf(text) && indexOf(",}\n", substring(text, k, k + 1)) < 0) k++;
     return parseFloat(String.trim(substring(text, j + 1, k)));
+}
+
+// the weights file of the chosen model: the installed weights folder (next to the default weights) or the file given
+function modelPath(m, file, deflt) {
+    if (m == "From file...") {
+        if (file == "" || !File.exists(file)) exit("Choose the model file (.pt) under Advanced options, or pick a model by name.");
+        return file;
+    }
+    robust = endsWith(m, " (robust)");
+    name = m; if (robust) name = substring(m, 0, lengthOf(m) - 9);
+    f = "biosr-" + name + "-unet-w2-b16";
+    if (robust) f = f + "-robust";
+    dir = File.getParent(deflt);
+    p = dir + File.separator + f + ".pt";
+    if (deflt == "" || !File.exists(p)) exit("The weights of " + m + " are not installed (" + p + ").\nInstall sim-softcond again, or choose From file... under Advanced options.");
+    return p;
 }
 
 // a path as written if it exists or has no %XX in it, else decoded from %XX (UTF-8)

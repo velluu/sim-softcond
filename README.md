@@ -41,11 +41,15 @@ The installer downloads Python and PyTorch (the CUDA build on a PC with an NVIDI
 
 ## Use it in FIJI
 
-1. Restart FIJI after the install and open a raw SIM stack: 9 frames per acquisition (3 angles x 3 phases, angle-major), or T x 9 frames for a time-lapse.
-2. Choose **Plugins > SIM SoftCond > Reconstruct** and pick the weights of the structure you imaged.
-3. FIJI opens the reconstruction with its pixel size set, the Wiener image and two diagnostic maps, and shows any calibration warnings.
+It works like FIJI's other deep-learning plugins (StarDist, CSBDeep, DeepImageJ): it runs on the open image and you pick the model by name.
 
-**Plugins > SIM SoftCond > Calibrate to my microscope** adapts the weights with 2 to 10 fields that have a high-signal reference ([guide](docs/guide.md#adapting-to-your-microscope)).
+1. Restart FIJI after the install and open a raw SIM stack: 9 frames per acquisition (3 angles x 3 phases), or T x 9 frames for a time-lapse. A 9-channel hyperstack works too.
+2. Choose **Plugins > SIM SoftCond > SIM SoftCond Reconstruct**, pick the model of the structure you imaged and the frame order (`p,a` = the phases of angle 1, then angle 2, the fairSIM notation).
+3. FIJI opens `<image>_SR` with its pixel size set. Under **Show** you can also open the widefield image, the Wiener SIM image and two diagnostic maps. Pixel size, NA, wavelength, parameter estimation and the output folder are under **Advanced options**.
+
+**Plugins > SIM SoftCond > SIM SoftCond Adapt to my microscope** fine-tunes a model with 2 to 10 fields that have a high-signal reference ([guide](docs/guide.md#adapting-to-your-microscope)).
+
+For batch work both commands run from a macro or headless on a file, see the [guide](docs/guide.md#fiji).
 
 ## Use it from the command line
 
@@ -106,4 +110,4 @@ A paper describing the method is in preparation. Until it is out, please cite th
 
 ## Licence
 
-BSD-3-Clause, see [LICENSE](LICENSE). The calibration and Wiener reconstruction in `src/simsoftcond/_vendor` are from napari-sim-processor, Copyright (c) 2022 Andrea Bassi and Mark Neil, BSD-3-Clause. Training data of the shipped weights: BioSR (Qiao et al., Nature Methods 2021).
+BSD-3-Clause, see [LICENSE](LICENSE). The calibration and Wiener reconstruction in `src/simsoftcond/_vendor` are from napari-sim-processor, Copyright (c) 2022 Andrea Bassi and Mark Neil, BSD-3-Clause. Training data of the shipped weights: BioSR (Qiao et al., Nature Methods 2021), which its authors make freely available for non-commercial use with citation. Please treat the weights the same way and cite BioSR with them.

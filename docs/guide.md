@@ -83,26 +83,33 @@ Use at least 2 fields: on a second microscope (BioTISR) 2 fields gave +0.54 to +
 
 ## FIJI
 
-The installer adds Plugins > SIM SoftCond > Reconstruct and > Calibrate to my microscope to every FIJI it finds, with the program and the recommended weights filled in. For a FIJI installed later, or one in an unusual place, run (with the default install folder):
+The installer adds Plugins > SIM SoftCond > SIM SoftCond Reconstruct and > SIM SoftCond Adapt to my microscope to every FIJI it finds, with the program and the models filled in. For a FIJI installed later, or one in an unusual place, run (with the default install folder):
 
 - macOS: `bash ~/Library/Application\ Support/sim-softcond/bin/sim-softcond-add-to-fiji /path/to/Fiji.app`
 - Linux: `bash ~/.local/share/sim-softcond/bin/sim-softcond-add-to-fiji /path/to/Fiji.app`
 - Windows, in PowerShell: `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\sim-softcond\bin\sim-softcond-add-to-fiji.ps1" -Fiji C:\path\to\Fiji.app` (in Command Prompt, write `%LOCALAPPDATA%` instead of `$env:LOCALAPPDATA`)
 
-Restart FIJI afterwards. An install folder whose name has letters outside ASCII shows in the dialog as %XX codes (M%C3%BCller for Müller), which the menu entry reads back whether FIJI's Java reads files as UTF-8 or as Windows-1252. On Linux, FIJI needs a UTF-8 locale (the desktop default) to open such a folder at all. A FIJI you cannot write into (one an administrator installed in C:\Program Files, /Applications or /opt) is skipped with a message; a FIJI in your own folders works.
+Restart FIJI afterwards. On Linux, FIJI needs a UTF-8 locale (the desktop default) to use an install folder with letters outside ASCII. A FIJI you cannot write into (one an administrator installed in C:\Program Files, /Applications or /opt) is skipped with a message; a FIJI in your own folders works.
 
-With a pip install (below):
+The commands follow FIJI's deep-learning plugins (StarDist, CSBDeep, DeepImageJ) and fairSIM's naming:
 
-1. In FIJI: Plugins > Macros > Install... and pick `fiji/SIM_SoftCond.ijm`.
-2. Open a raw stack, run the macro from Plugins > Macros, pick the weights file. If FIJI cannot find the `sim-softcond` command (it then says so), give its full path in the first field: `where.exe sim-softcond` on Windows, `which sim-softcond` on macOS and Linux, in the terminal where you installed it. With a conda or venv install this is the usual case.
-3. The macro opens the reconstruction and the diagnostics with the pixel size set, and shows calibration warnings. The results are named after the image (`<image>_softcond_sr.tif` ...) in the output folder you choose, or in FIJI's temporary folder, where they stay until you delete them.
+| field | what it does |
+|---|---|
+| Model | the network of the structure you imaged, trained on BioSR. "robust" is recommended. "From file..." takes a .pt file (Advanced options), for example one written by Adapt to my microscope or the 31.4M weights from the release page |
+| Frame order (fastest first) | `p,a`: the 3 phases of angle 1, then of angle 2, then of angle 3 (the default). `a,p`: the 3 angles of phase 1, then phase 2 ... |
+| Show | the result only, or also the widefield (mean of the 9 frames), the Wiener SIM image and the two diagnostic maps |
+| Advanced options | raw pixel size in nm (0 = from the image), NA and wavelength (0 = the model's), parameter estimation (every acquisition, once for a time-lapse, or load a saved `_calibration.json`), test-time averages, output folder |
 
-`fiji/SIM_SoftCond_Calibrate.ijm` runs the adaptation above from FIJI and can build the pairs folder from open images. Both macros also run headless:
+The results open as `<image>_SR`, `<image>_widefield`, `<image>_Wiener`, `<image>_TTA_spread` and `<image>_departure`, and are saved as `<image>_softcond_*.tif` in the output folder (empty = FIJI's temporary folder, where they stay until you delete them). Only 2D-SIM with 3 angles x 3 phases is supported: a stack whose frame count is also a multiple of 15 (3D-SIM, 5 phases) gets a warning in the Log.
+
+Both commands run headless (or from a batch script) on a file with `input=`:
 
 ```bash
-ImageJ-linux64 --headless --console --run SIM_SoftCond.ijm \
-  'exe="sim-softcond",weights="biosr-CCPs-unet-w2-b16-robust.pt",input="raw.tif",tta=8,order="angle-major",pixel_um=0,na=0,wavelength_nm=0,calmode="every acquisition",calfile="",diag=true,outdir="out"'
+ImageJ-linux64 --headless --console --run SIM_SoftCond_Reconstruct.ijm \
+  'input="raw.tif",model="CCPs (robust)",frameorder="p,a (phases of angle 1, then angle 2 ...)",show="result only",pixel_nm=0,na=0,wavelength_nm=0,calmode="every acquisition",calfile="",tta=8,modelfile="",outdir="out"'
 ```
+
+With a pip install (below), install the macros by hand: copy `fiji/SIM_SoftCond.ijm` to `Fiji.app/scripts/Plugins/SIM_SoftCond/SIM_SoftCond_Reconstruct.ijm` and `fiji/SIM_SoftCond_Calibrate.ijm` to `.../SIM_SoftCond_Adapt_to_my_microscope.ijm`. In each, put the full path of the `sim-softcond` program in the `value="sim-softcond"` of the `exe` line and the full path of one of the `weights/*.pt` files in the `weights` line (`where.exe sim-softcond` on Windows, `which sim-softcond` on macOS and Linux). Restart FIJI.
 
 ## Python
 
@@ -142,7 +149,7 @@ For a Python environment you manage yourself. The release page has the wheel and
 2. Install the package (add `[mrc]` to read `.mrc` files):
 
    ```bash
-   pip install "sim_softcond-0.5.6-py3-none-any.whl[mrc]"        # the wheel from the release page; Windows: py -m pip install "..."
+   pip install "sim_softcond-0.6.0-py3-none-any.whl[mrc]"        # the wheel from the release page; Windows: py -m pip install "..."
    ```
 
 3. Check the install. It simulates an acquisition, needs no data and prints `SELFTEST PASS`:

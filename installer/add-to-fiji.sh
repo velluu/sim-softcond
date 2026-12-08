@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Adds Plugins > SIM SoftCond > Reconstruct and > Calibrate to my microscope to FIJI, with this install's program
+# Adds Plugins > SIM SoftCond > SIM SoftCond Reconstruct and > SIM SoftCond Adapt to my microscope to FIJI, with this install's program
 # and weights filled in, so FIJI needs no PATH and no weights file picked by hand.
 #   sim-softcond-add-to-fiji                  look for FIJI in the usual places
 #   sim-softcond-add-to-fiji /path/to/Fiji.app
@@ -40,14 +40,15 @@ add_one() {
   { mkdir -p "$dest" && [ -w "$dest" ]; } 2>/dev/null || return 1
   # recorded before writing, so the uninstaller removes whatever gets written
   grep -qxF "$dest" "$PREFIX/fiji-installed.txt" 2>/dev/null || echo "$dest" >> "$PREFIX/fiji-installed.txt"
+  rm -f "$dest/Reconstruct.ijm" "$dest/Calibrate_to_my_microscope.ijm"     # the menu entries of 0.5.x
   sed -e "s|value=\"sim-softcond\", persistKey=\"simsoftcond.exe\") exe|value=\"$(esc "$EXE")\", persistKey=\"simsoftcond.exe\") exe|" \
       -e "s|style=\"file\", persistKey=\"simsoftcond.reconstruct.weights\") weights|style=\"file\", value=\"$(esc "$W_RECON")\", persistKey=\"simsoftcond.reconstruct.weights\") weights|" \
-      "$SRC/SIM_SoftCond.ijm" 2>/dev/null > "$dest/Reconstruct.ijm" || return 1
+      "$SRC/SIM_SoftCond.ijm" 2>/dev/null > "$dest/SIM_SoftCond_Reconstruct.ijm" || return 1
   sed -e "s|value=\"sim-softcond\", persistKey=\"simsoftcond.exe\") exe|value=\"$(esc "$EXE")\", persistKey=\"simsoftcond.exe\") exe|" \
       -e "s|style=\"file\", persistKey=\"simsoftcond.calibrate.weights\") weights|style=\"file\", value=\"$(esc "$W_CAL")\", persistKey=\"simsoftcond.calibrate.weights\") weights|" \
-      "$SRC/SIM_SoftCond_Calibrate.ijm" 2>/dev/null > "$dest/Calibrate_to_my_microscope.ijm" || return 1
-  grep -qF "$EXE" "$dest/Reconstruct.ijm" && grep -qF "$EXE" "$dest/Calibrate_to_my_microscope.ijm" \
-    && grep -qF "$W_RECON" "$dest/Reconstruct.ijm" && grep -qF "$W_CAL" "$dest/Calibrate_to_my_microscope.ijm" \
+      "$SRC/SIM_SoftCond_Calibrate.ijm" 2>/dev/null > "$dest/SIM_SoftCond_Adapt_to_my_microscope.ijm" || return 1
+  grep -qF "$EXE" "$dest/SIM_SoftCond_Reconstruct.ijm" && grep -qF "$EXE" "$dest/SIM_SoftCond_Adapt_to_my_microscope.ijm" \
+    && grep -qF "$W_RECON" "$dest/SIM_SoftCond_Reconstruct.ijm" && grep -qF "$W_CAL" "$dest/SIM_SoftCond_Adapt_to_my_microscope.ijm" \
     || { echo "FIJI: could not fill in the program and weights paths in $dest"; exit 1; }
 }
 done_list=()

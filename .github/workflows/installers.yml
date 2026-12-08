@@ -71,10 +71,10 @@ jobs:
       - name: Run it the way the FIJI menu entry does
         shell: bash
         run: |
-          M="$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond/Reconstruct.ijm"
-          test -f "$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond/Calibrate_to_my_microscope.ijm"
+          M="$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond/SIM_SoftCond_Reconstruct.ijm"
+          test -f "$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond/SIM_SoftCond_Adapt_to_my_microscope.ijm"
           # the macros hold the paths percent-encoded and pure ASCII, and decode a path that does not exist as written
-          for f in "$M" "$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond/Calibrate_to_my_microscope.ijm"; do
+          for f in "$M" "$HOME/Fake Fiji/scripts/Plugins/SIM_SoftCond/SIM_SoftCond_Adapt_to_my_microscope.ijm"; do
             n="$(LC_ALL=C tr -d '\000-\177' < "$f" | wc -c)"; [ "$n" -eq 0 ] || { echo "$f has $n bytes outside ASCII"; exit 1; }
           done
           PYS="$(command -v python || command -v python3)"   # python first: on Windows python3 can be the Store stub
