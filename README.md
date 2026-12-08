@@ -67,7 +67,22 @@ Headless use is in the [guide](docs/guide.md#fiji).
 - **Not supported yet:** 3D-SIM and 5-phase data. Patterns coarser than about 0.75 of the detection cut-off (for example some chip-based SIM) are not found by the default search (a warning says so): give their period in **Pattern period** (Advanced options, `--pattern-period`) and the search looks there.
 - **Intensities:** each acquisition is scaled to 0 to 1 on its own, so the result is not for photometry across a time-lapse.
 - **Memory:** the 2 MB models need about 5 GB of RAM for a 2048 x 2048 frame. The optional 31.4M models need about 34 GB for that frame.
-- **Not yet compared** on the same data with fairSIM, HiFi-SIM or commercial reconstruction software.
+- **Compared with fairSIM** on held-out BioSR cells (below). Not yet compared with HiFi-SIM or commercial software, or on data from another microscope.
+
+## Compared with fairSIM
+
+fairSIM 1.5.0 (the FIJI SIM plugin) and sim-softcond on the same raw frames of 8 held-out BioSR cells, every signal level (72 stacks), fairSIM's Wiener parameter, apodization and attenuation tuned on a training cell. PSNR against BioSR's high-signal reference, mean of 2 cells:
+
+| structure | low signal | medium | high |
+|---|---|---|---|
+| CCPs | 37.7 vs 33.1 dB | 38.7 vs 36.2 | 40.1 vs 37.7 |
+| Microtubules | 32.2 vs 28.8 | 33.6 vs 30.1 | 37.4 vs 33.6 |
+| F-actin | 29.7 vs 28.3 | 30.8 vs 29.3 | 32.3 vs 30.6 |
+| ER | 30.1 vs 26.8 | 32.8 vs 30.3 | 37.3 vs 34.9 |
+
+sim-softcond is ahead on all 72 stacks, by 1.1 to 6.3 dB (median 2.3), and also against fairSIM's best setting picked on each test image (median 2.0 dB). fairSIM's own pattern fit failed at low signal on 21 of the 72. Two things favour fairSIM: at high signal with its default settings it agrees with the reference down to finer detail (FRC) on 16 of 56 stacks (F-actin, one microtubule cell, ER at its top level: 111 against 144 nm), at a PSNR cost of 1.9 to 14.4 dB; and the reference is BioSR's own processed reconstruction, which sim-softcond was trained to reproduce, so PSNR rewards its look. A comparison without a reference (two independent acquisitions, beads) is not done yet.
+
+<p align="center"><img src="docs/images/fairsim-comparison.png" alt="Widefield, fairSIM tuned, sim-softcond and the reference on held-out BioSR cells at low and medium signal" width="100%"></p>
 
 ## Use it from the command line
 
